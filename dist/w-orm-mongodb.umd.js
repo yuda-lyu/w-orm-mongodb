@@ -1,5 +1,5 @@
 /*!
- * w-orm-mongodb v1.2.59
+ * w-orm-mongodb v1.2.60
  * (c) 2018-2021 yuda-lyu(semisphere)
  * Released under the MIT License.
  */
