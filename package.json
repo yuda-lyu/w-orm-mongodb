@@ -1,10 +1,10 @@
 {
   "name": "w-orm-mongodb",
-  "version": "1.2.61",
+  "version": "1.2.62",
   "main": "dist/w-orm-mongodb.umd.js",
   "dependencies": {
     "mongodb": "^7.9.1",
-    "wsemi": "^1.9.89"
+    "wsemi": "^1.9.90"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.33"
