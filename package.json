@@ -1,13 +1,14 @@
 {
   "name": "w-orm-mongodb",
-  "version": "1.2.70",
+  "version": "1.2.71",
+  "description": "以MongoDB為後端之w-orm系列資料庫操作套件",
   "main": "dist/w-orm-mongodb.umd.js",
   "dependencies": {
     "mongodb": "^7.9.1",
-    "wsemi": "^1.9.106"
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -23,7 +24,14 @@
     "operator",
     "mongodb",
     "ORM",
-    "nodejs"
+    "nodejs",
+    "database",
+    "CRUD",
+    "NoSQL",
+    "GridFS",
+    "資料庫",
+    "文件資料庫",
+    "檔案儲存"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"

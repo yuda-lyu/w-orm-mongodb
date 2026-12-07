@@ -8,168 +8,59 @@ An operator for mongodb in nodejs.
 [![npm download](https://img.shields.io/npm/dm/w-orm-mongodb.svg)](https://npmjs.org/package/w-orm-mongodb) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-orm-mongodb.svg)](https://www.jsdelivr.com/package/npm/w-orm-mongodb)
 
-## 破壞性變更
+## 定位
+以MongoDB為後端之w-orm系列資料庫操作套件
 
-### 主鍵(`id`)只認自有可列舉之資料屬性，繼承者視為未帶(第569項，`w-orm-*`系列一致)
+## 何時用 / 不適用
+- 適用:已有 MongoDB 伺服器,要以 w-orm 系列共用之函數存取文件數據
+- 適用:要以 GridFS 儲存大型二進位內容(專屬函數 `insertGfs`、`selectByPkGfs`、`delGfs`、`delAllGfs`)
+- 不適用:免架設伺服器之本機內嵌情境,請用 w-orm-lmdb、w-orm-level 或 w-orm-lowdb
+- 不適用:關聯式資料庫請用 w-orm-reladb 或 w-orm-postgresql;需聚合管線、正規表示式查詢等 MongoDB 原生功能者請直接用官方 driver(`find` 僅支援系列白名單)
 
-列之`id`若為**繼承**(定義於原型鏈上，如`Object.create({ id: 'a9' })`、類別原型上之`get id()`、frozen原型，不論繼承值為字串、數字或物件)或**自有不可列舉**，視為「未帶主鍵」：MongoDB驅動(BSON)只序列化自有可列舉之屬性，但複製後之列仍會經原型讀得繼承之`id`而判為「已帶」，結果是寫入無`id`欄之列，或以繼承值為查詢條件覆寫、新增、刪除庫內同值之列。不設過渡期：
+## API 一覽
+<!-- wpt:api:start -->
 
-| 項目 | 原行為 | 現行為 |
-|---|---|---|
-| `insert`、`insertBulk`之列`id`為繼承字串，且`autoGenPk`為`true`或`false` | 寫入**無`id`欄**之列(`resolve`成功；與庫內同值之列亦不衝突) | `autoGenPk`為`true`：補新`id`(UUIDv7，自有可列舉之資料屬性)寫入，庫內同值之列原封不動；為`false`：整批`reject`，`invalid data[<k>].id, autoGenPk is false`，同批皆不寫入 |
-| `save`之列`id`為繼承字串 | 以繼承值為查詢條件：庫內有同值之列則**覆寫該列**(`nModified: 1`)，無則以該值新增(`$set`不含`id`，由查詢條件帶入) | 同上列(`autoGenPk`為`true`補新`id`新增；為`false`整批`reject`)，庫內同值之列不被覆寫 |
-| `del`、`delGfs`之列`id`為繼承字串(含`delGfs`之自有不可列舉者) | **刪除庫內同值之列／檔案** | 視為未給主鍵：該筆`ok: 0`附`err`(`invalid id: not a string at [data[<k>].id]`)，不刪除；每筆一次`error`事件，同批皆不合格時不連線 |
-| 繼承之`id`為數字、物件(給了而非字串) | `insert`、`insertBulk`整批`reject`、`save`該筆`ok: 0`(`invalid id: not a string …`)；`del`、`delGfs`該筆`ok: 0` | `insert`、`insertBulk`、`save`視為未帶(同上，補新`id`或整批`reject`)；`del`、`delGfs`不變(`invalid id: not a string …`) |
-| 繼承之`id`為空字串 | 已視為未帶(空字串本即為未帶) | 不變；`del`、`delGfs`仍為`invalid id: string is empty …` |
-| `insertGfs`之列`id`為繼承 | 淺拷貝之複本只含自有可列舉屬性，已視為未帶 | 不變 |
-| `id`為自有可列舉(含自有屬性遮蔽原型之同名屬性、自有存取器)、或`id`為`undefined`、`null`、鍵不存在、空字串 | — | 不變 |
-| 非主鍵欄之繼承欄位 | 不寫入(BSON只存自有可列舉屬性) | 不變(不在本規則範圍) |
-| `selectByPk`、`selectByPkGfs` | 收純量；傳入列物件回`null` | 不變 |
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WOrmMongodb | [opt], [opt.url], [opt.db], [opt.cl], [opt.autoGenPk], [opt.logDetail], [opt.funLog] | 操作資料庫(MongoDB) |
 
-判定先以既有路徑取值，值為未帶即短路；只有值為「給了」才查描述子(`propertyIsEnumerable`，不呼叫存取器)。補新`id`以`Object.defineProperty`定義為自有可列舉之資料屬性(原型之`id`為frozen或僅有getter時，賦值於嚴格模式會拋`TypeError`)。一般之資料物件(物件字面值、`JSON.parse`之結果)不受影響。
-
-### 讀取即拋錯(不可讀)之輸入依原失敗通道拒絕，不再被當成「無數據」或預設值(`w-orm-*`系列一致)
-
-呼叫端給的資料容器(`data`)、選項(`option`、`opt`)、主鍵參數(`selectByPk`、`selectByPkGfs`之`pk`)若**讀取即拋錯**(已撤銷之`Proxy`、`Symbol.toStringTag`或陷阱拋錯之物件、陣列`length`或`[0]`之讀取拋錯、拋錯之存取器等)，與「可讀而型別不符」分開處理：不可讀者以固定詞彙拒絕(`invalid <名稱>: must be a readable value`，不含原例外文字、不回顯值)，可讀而型別不符者維持既有處理。不設過渡期：
-
-| 項目 | 原行為 | 現行為 |
-|---|---|---|
-| `insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`之`data`為讀取即拋錯者(如已撤銷之`Proxy`) | 與`5`、`'abc'`、`null`一併視為「無數據」，resolve正常結果(`{ n: 0, nInserted: 0, ok: 1 }`或`[]`)，無事件(1.9.68以前之wsemi為reject) | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次(數據參數為`null`)，不連線、不寫入、不刪除 |
-| `data`為可讀而型別不符(`5`、字串、`null`、`undefined`、`{}`、`[]`、`Map`等) | 視為「無數據」，resolve正常結果 | 不變 |
-| `insert`之`option`、`save`之`option`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯) | `reject`原生錯誤(如`Cannot perform 'get' on a proxy that has been revoked`)，不發`error`事件 | 整批`reject`：`invalid option: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
-| `insert`之`option.returnList`、`save`之`option.autoInsert`為讀取即拋錯者(含拋錯之存取器) | `returnList`被當成非布林而取預設`false`；`autoInsert`原值交給驅動(靜默不插入)；存取器拋錯者`reject`原生錯誤 | 整批`reject`：`invalid option.returnList: must be a readable value`、`invalid option.autoInsert: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
-| `option.returnList`可讀而非布林值(含`Boolean`包裝物件) | 取預設`false` | 不變(`save`之`option.autoInsert`可讀而非布林值之處理亦不變) |
-| `insertGfs`之`u8a`為讀取即拋錯者(值為已撤銷之`Proxy`等) | `invalid data[<k>].u8a` | `invalid data[<k>].u8a: must be a readable value`；`error`事件之數據參數為`null`(可讀而非`Uint8Array`者仍為`invalid data[<k>].u8a`，數據參數不變) |
-| 建構`opt`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯)或其`url`、`db`、`cl`、`autoGenPk`鍵為拋錯之存取器 | 同步`throw`原生錯誤或原例外 | 同步`throw`：`invalid opt: must be a readable value`、`invalid opt.<鍵>: must be a readable value` |
-| 建構`opt.autoGenPk`為讀取即拋錯之值(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 非布林值而取預設`true` | 同步`throw`：`invalid opt.autoGenPk: must be a readable value`(可讀而非布林值仍取預設`true`) |
-| 建構`opt.url`、`opt.db`、`opt.cl`為讀取即拋錯之非字串值 | 不檢核，建構成功(使用時才失敗) | 同步`throw`：`invalid opt.<名>: must be a readable value`(可讀之非字串值仍不檢核) |
-| 建構`opt`為`null`、`5`等可讀而型別不符 | 原生`TypeError` | 不變(不改寫) |
-| `selectByPk`、`selectByPkGfs`之主鍵參數`pk`為讀取即拋錯之物件(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 回傳`null`(與任何非字串之主鍵同一通道) | `reject`：`invalid pk: must be a readable value`；`error`事件於`reject`前恰發一次(數據參數為`null`)，不連線 |
-| `selectByPk`、`selectByPkGfs`之`pk`為可讀而非字串(`5`、`String`包裝物件、`{}`、`null`、`undefined`、空字串、含NUL或孤立代理字元之字串等) | 回傳`null` | 不變(回傳`null`，不連線、不發事件) |
-| 容器可讀而其成員為拋錯之存取器：建構`opt`之`url`、`db`、`cl`、`autoGenPk`，`option.returnList`、`option.autoInsert`，長度為1之陣列`data`而`[0]`為存取器 | 同步`throw`或`reject`存取器所拋之原例外(其文字由呼叫端之物件決定，可能含機敏字串) | 於讀取處捕捉並轉為同列之固定詞彙(`invalid opt.<鍵>: …`、`invalid option.<鍵>: …`、`invalid data: …`)，不含存取器所拋之原例外文字，依該入口之原失敗通道拒絕 |
-| `select`、`delAll`、`delAllGfs`之`find`為讀取即拋錯之物件 | `reject`：`invalid find: an exception was thrown while reading the condition at [find]` | 不變(條件(find)白名單) |
-
-判定方式：wsemi之`chkReadable`僅於判斷函數(`iseobj`、`isearr`等)回`false`之分支內才探針，有效輸入不經探針、不多讀；讀取範圍與判斷函數逐項同源(自有鍵只對標籤為`[object Object]`者讀，故`Buffer`、型別陣列、`Map`、`String`包裝物件等視為「可讀而型別不符」，不展開其索引鍵)。`chkReadable`不呼叫存取器，陣列`[0]`為拋錯之存取器者由套件於分支內自讀。`opt.logDetail`、`opt.funLog`之讀取由wsemi之`getDiag`擁有(不可讀者視為未給)，不在本變更範圍。
-
-**資料內部之巢狀不可讀值(複製階段)**：資料元素或巢狀值不可讀(如`data = [已撤銷之Proxy]`、長度大於1之陣列其後之元素為拋錯之存取器、`id`為`Proxy`或拋錯之存取器、其他欄位或`u8a`欄為拋錯之存取器、陷阱拋錯之物件)，於資料複製處(`insert`、`insertBulk`、`save`、`del`為深拷貝；`insertGfs`為陣列元素之讀取與展開；`delGfs`為陣列元素與其`id`之讀取)拋錯者，與頂層不可讀走同一通道：
-
-| 項目 | 原行為 | 現行為 |
-|---|---|---|
-| 複製處拋錯(`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`；含可讀而無法複製者，如原型為`null`之`Date`、過深之巢狀) | `reject`該物件所拋之原例外(文字由呼叫端之物件決定，可能含機敏字串)；`insert`、`insertBulk`、`save`、`del`不發`error`事件，`insertGfs`、`delGfs`發一次且數據參數為呼叫端原值 | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次、數據參數為`null`；不連線、不補值、不寫入、不刪除。複製處不分辨拋錯之原因，亦不轉出其例外文字 |
-| `insertGfs`、`delGfs`之`id`為不可讀之值(已撤銷之`Proxy`、`Symbol.toStringTag`或`ownKeys`陷阱拋錯之物件等；非自有存取器) | `insertGfs`：`invalid id: not a string …`；`delGfs`：該筆`ok: 0`附`invalid id: not a string …`(與`insert`系之原例外不一致) | 同上列(整批`reject`、`invalid data: must be a readable value`)，與`insert`系一致；探針只置於「`id`給了而非字串」之分支內 |
-
-GFS系之處置：`insertGfs`、`delGfs`不深拷貝(`insertGfs`僅寫入`id`與`u8a`，`delGfs`僅讀`id`，其餘欄位不寫入、不讀取亦不檢核)，故只有實際讀取之處才算「複製處」：`insertGfs`之元素讀取、展開(拋錯之存取器、`ownKeys`陷阱拋錯之元素、已撤銷之`Proxy`元素)與`id`、`u8a`之值；`delGfs`之元素讀取與`id`；其餘欄位(如`delGfs`、`insertGfs`之非`id`／`u8a`欄為已撤銷之`Proxy`或巢狀值不可讀)不被讀取，維持成功。範圍只到複製處為止：複製**之後**讀取原型上之存取器、繼承之存取器、`Error`值之`message`等所拋者(如`Object.create({ get id() { throw … } })`於`insert`、`insertBulk`、`save`、`del`)屬外來錯誤之診斷出口，維持原例外(經`outErr`遮除連線憑證)，不在本變更範圍；此原例外文字由呼叫端之物件決定，請勿於其中放置機敏字串。
-
-**入口階段拒絕之`error`事件**(上列不可讀拒絕，含頂層、選項、存取器、巢狀值、`insertGfs`之`u8a`值、`selectByPk`之`pk`)之數據參數一律為`null`(不把不可讀之值交給訂閱函數)；入口階段之後之整批拒絕(如`invalid id: not a string`、`autoGenPk`為`false`而缺`id`、`invalid data: string contains lone surrogate`、`insertGfs`之`u8a`可讀而非`Uint8Array`)與逐筆失敗之數據參數不變。
-
-### 給了而不合格之主鍵(`id`)一律拒絕，不再靜默替換為新`id`(詳見下方「Primary key」)
-
-主鍵為資料之身分，呼叫端給了錯值卻被換成新`id`寫入，事後無從對應。本版起，**只有**`id`為`undefined`、`null`(含鍵不存在)與空字串(既有文件化之行為)視為「未帶主鍵」，其餘一律視為「給了」；給了而非字串(數字、布林、物件、陣列、`String`包裝物件、`Symbol`、`BigInt`等)者**拒絕**，不補值、不替換，不設過渡期：
-
-| 項目 | 原行為 | 現行為 |
-|---|---|---|
-| `insert`、`insertBulk`、`insertGfs`、`save`之`id`為數字、布林、物件、陣列、`Symbol`、`BigInt`、`Date`、函式等非字串，且`autoGenPk`為`true` | 視為未帶而自動產生新`id`並寫入(如`insert({ id: 5 })`寫入的是新產生之`id`，原值消失) | `insert`、`insertBulk`、`insertGfs`整批`reject`且不寫入任何一筆；`save`該筆`ok: 0`附`err`，同批其他筆照常。訊息皆為`invalid id: not a string at [data[<k>].id]`(固定詞彙、不回顯值) |
-| 同上，且`autoGenPk`為`false` | `reject`：`invalid data[<k>].id, autoGenPk is false`(`save`亦同，整批) | 同上列(依主鍵檢核拒絕，不隨`autoGenPk`改變)；`save`改為該筆`ok: 0`附`err`，不再整批`reject` |
-| `String`包裝物件(`new String('a')`)作為`id` | 舊版即拒收(`invalid id: not a string …`)；wsemi 1.9.69起其判斷函數不收包裝物件，以其判定「未帶」之套件改為把它靜默換成新`id`寫入 | 拒收(`invalid id: not a string …`)，與舊版一致 |
-| `insertGfs`之`id`為讀取即拋錯或已撤銷之`Proxy` | 同上，被換成新`id` | 第557項全族對齊輪起(見上節末)：`reject`：`invalid data: must be a readable value`(曾為`invalid id: not a string …`)；`id`為可讀而非字串者仍為`invalid id: not a string …` |
-| `id`為`undefined`、`null`、鍵不存在、空字串 | `autoGenPk`為`true`自動產生；為`false`整批`reject`(`invalid data[<k>].id, autoGenPk is false`) | 不變 |
-| `del`、`delGfs`、`selectByPk`、`selectByPkGfs`之`id`/`pk`為非字串 | 該筆`ok: 0`附`err`；`selectByPk`、`selectByPkGfs`回`null` | 不變(`selectByPk`、`selectByPkGfs`之`pk`為「讀取即拋錯」者例外，見上節) |
-| `opt.autoGenPk`、`insert`之`option.returnList`給了非布林值(含`Boolean`包裝物件) | 部分以包裝物件之真假值生效(如`new Boolean(false)`視為真) | 非布林值一律忽略並用預設(`autoGenPk`為`true`、`returnList`為`false`)，不拒絕 |
-
-`insert`、`insertBulk`、`save`、`del`對「讀取即拋錯或已撤銷之`Proxy`」作為`id`者(或`id`為會拋錯之存取器)，於資料複製階段即整批`reject`：`invalid data: must be a readable value`(`error`事件恰一次、數據參數為`null`；第557項全族對齊輪起，原為該物件所拋之原例外且不發`error`事件)，不走`invalid id`詞彙，同樣不補值、不寫入、不刪除；`delGfs`對此類`id`亦同(原為該筆`ok: 0`)。
-
-### 字串良構檢核(`w-orm-*`系列一致，詳見下方「字串良構檢核」)
-
-MongoDB的BSON會把孤立代理字元(UTF-16代理對被拆開後只剩一半，`String.prototype.isWellFormed()`為`false`者)無聲改寫為`U+FFFD`，使不同的`id`寫成同一個`id`(`insert`誤判已存在、`save`覆寫他筆、`del`誤刪他筆、`selectByPk`命中他筆)，文件內不同鍵名撞成同一鍵(值被覆蓋)，寫入值與讀回值不同。本版起於到達MongoDB之前檢核並拒收，不設過渡期：
-
-| 項目 | 原行為 | 現行為 |
-|---|---|---|
-| 主鍵`id`含孤立代理字元或NUL | 被BSON改寫為`U+FFFD`(NUL則照存)而命中或覆寫他筆 | `insert`/`insertBulk`/`insertGfs`整批`reject`且不寫入任何一筆；`save`/`del`/`delGfs`該筆`ok: 0`附`err`，同批其他筆照常；`selectByPk`/`selectByPkGfs`回`null` |
-| 寫入資料(`insert`/`insertBulk`/`save`)之字串值、鍵名(含巢狀物件、陣列元素、`Map`/`Set`內容)含孤立代理字元 | 被BSON改寫為`U+FFFD`，鍵名撞鍵時值被覆蓋 | `insert`/`insertBulk`整批`reject`；`save`該筆`ok: 0`附`err`。值與鍵名之NUL不檢查(鍵名含NUL仍由驅動拒收) |
-| `opt.url`、`opt.db`、`opt.cl`含孤立代理字元 | 兩個不同名稱改寫後共用同一資料表 | 建構時`throw` |
-| 非字串、空字串之`id`的`del`/`delGfs`錯誤訊息 | `invalid id[<回顯值>]` | 固定詞彙、不回顯值：`invalid id: not a string at [data[<k>].id]`、`invalid id: string is empty at [data[<k>].id]` |
-| `String`包裝物件(`new String('a')`)作為`id` | 被BSON以字元索引存成子文件(`{ 0: 'a' }`)，`selectByPk('a')`查不到 | 視為非字串而拒收(`invalid id: not a string …`) |
-| `delGfs`之`id`含NUL或孤立代理字元 | 該筆`ok: 0`，`err`為`invalid find: …` | 該筆`ok: 0`，`err`為`invalid id: … at [data[<k>].id]`，且`insertGfs`同樣拒收，不再有「可寫入卻刪不掉」之不對稱 |
-| 建構後改動`opt.url`/`opt.db`/`opt.cl` | 每次呼叫皆重讀`opt`，改動即時生效 | 建構時即取值並檢核，其後一律使用該值(檢查之值即使用之值)，建構後改動`opt`不影響已建立之實例，須重新建構 |
-| `opt.url`無效(如`http://…`、`mongodb://`、`not a url`) | `selectByPk`、`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`selectByPkGfs`、`delGfs`同步`reject`但**不發`error`事件** | 11個函數一致：`reject`，且`error`事件於`reject`前恰發一次 |
-
-錯誤訊息一律為固定詞彙、不回顯值，與`select`/`delAll`之`invalid find`同一系列詞彙(見下方「字串良構檢核」)。
-
-### 條件(find)白名單
-
-`select(find)`、`delAll(find)`、`delAllGfs(find)`之條件(find)改為**系列條件白名單**(`w-orm-*`系列一致，詳見下方「條件(find)白名單」)，白名單外之輸入一律於到達MongoDB之前以`invalid find: 原因 at [路徑]`整批`reject`，不設過渡期：
-
-| 項目 | 原行為 | 現行為 |
-|---|---|---|
-| `$regex`、`$options`、`$exists`、`$not`、`$nor`、`$where`、`$expr`、`$text`、`$jsonSchema`、`$comment`、`$type`、`$mod`、`$elemMatch`、`$size`、`$all`、地理空間等運算子 | 交由MongoDB伺服器處理(`$where`字串會於伺服器執行) | `reject` |
-| 點路徑(`{ 'a.b': 1 }`)、含連字號或空白之欄名、欄位層`$and`/`$or`、RegExp值、陣列值、巢狀物件等值 | 交由MongoDB伺服器處理 | `reject` |
-| 頂層為`null`、陣列、字串、數字、布林、函數、`Date`、`Map`、`Set`、類別實例等非條件物件 | 部分被驅動拒收；`Map`、`Set`、類別實例、僅Symbol鍵之物件被放行 | 一律`reject`，不視為`{}` |
-| 函數值、Symbol值、不可列舉鍵、稀疏陣列之洞 | 被BSON序列化略過，條件消失(`delAll`刪光全表) | `reject` |
-| 存取器(getter)屬性、Symbol鍵 | 存取器於序列化時被執行；Symbol鍵被忽略 | `reject` |
-| `undefined`值 | 被序列化為`null`，命中欄位為`null`或缺欄之數據 | `reject` |
-| NaN、±Infinity、無效`Date`、BigInt、Buffer、字串含NUL或孤立代理字元 | 依BSON表示交由MongoDB伺服器比對(多半無命中) | `reject` |
-| `$nin: []`、`$and: [{}]`、`$or: [{}]`、`$expr: true` | 條件為恆真，`delAll`刪光全表 | `reject` |
-| `$and: []`、`$or: []` | 由MongoDB伺服器拒收 | `reject`(改為連線前拒收，訊息為`invalid find: ...`) |
-| `{ f: {} }`、`{ f: { $ne: [20] } }` 等文件值或陣列值之等值比對 | 交由MongoDB伺服器依文件值或陣列值比對 | `reject` |
-| `$gt`、`$gte`、`$lt`、`$lte`之`null`值，`$in`、`$nin`元素含`null` | 交由MongoDB伺服器處理 | `reject`(`null`僅可用於欄位等值、`$eq`、`$ne`) |
-| `delAllGfs`之GridFS條件 | `metadata.*`等點路徑可用 | 同一白名單，點路徑不可用(`delGfs`之`id`含NUL或孤立代理字元者改由主鍵檢核拒收，見上方「字串良構檢核」) |
-
-未變：`{}`、未給、`undefined`皆代表全部；白名單內之條件，命中集合不變(MongoDB式語意)；`select`回傳仍不含`_id`。需要被移除之功能者(如模糊比對)，請改為`select`後於記憶體過濾。
-
-### 診斷輸出與對外錯誤值之遮罩(`opt.logDetail`、`opt.funLog`，`w-orm-*`系列一致)
-
-本套件自行輸出的只有一種情形：`change`或`error`事件的訂閱函數拋錯(該錯誤不影響操作結果，故僅被吞下並輸出)。所有輸出皆經**單一出口**：[wsemi](https://github.com/yuda-lyu/wsemi)之`getDiag`(遮罩、摘要、輸出規則皆由wsemi之共用模組`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`擁有，各函數之用法與已知限制見其說明；本套件只宣告秘密來源、代碼集合與具名樣式，不另寫遮罩)。服務的console常被收進日誌系統，訂閱函數所拋錯誤的訊息可能帶有主鍵(下游系統中可能是使用者識別或電子郵件)、資料值或連線字串，不應預設落入日誌，故**預設只輸出固定標籤與不含個資之摘要**。連線字串與帳密(`opt.url`整串、帳密段、密碼、URL編碼與解碼形式、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值，如`tlsCertificateKeyFilePassword`、`proxyPassword`、`proxyUsername`與`authMechanismProperties`內的`AWS_SESSION_TOKEN`)於**診斷輸出之任何管道**(預設、`logDetail`、`funLog`)一律以`***`取代。
-
-| 選項 | 預設 | 說明 |
-|---|---|---|
-| `opt.logDetail` | `false` | 為`true`時於console輸出標籤與遮罩後之細節(`console.log(label, 訂閱函數所拋之錯誤之遮罩副本)`)。可能含資料值與id，**僅供除錯**。非`true`之值一律忽略並用預設(型別錯誤處理同`opt.autoGenPk`)。 |
-| `opt.funLog` | 無 | 函數`(label, safe, detail)`。給予時診斷輸出**只**交給它、不寫console。`label`為固定標籤，`safe`為不含個資之摘要(只含`mode`、`errType`、`errCode`)，`detail`為完整細節(無細節時不帶此引數)，其中連線憑證已以`***`取代，供使用端自行遮罩或轉送至自己的日誌。`detail`是**遮罩拷貝**且有大小與深度上限(規則見wsemi之`maskDiagCopy`)，不會執行使用端的getter、自訂`inspect`等程式，不改動原物件。非函數之值忽略；`funLog`拋錯、回傳reject之原生promise，皆不影響操作。 |
-
-兩個選項皆於建構時取值，其後改動`opt`不影響已建立之實例。
-
-預設輸出：
-
-| 位置 | 舊版 | 現在 |
-|---|---|---|
-| `change`訂閱函數拋錯 | `console.log(err)`：整個錯誤，含訂閱函數自行放入訊息的任何內容 | `change handler threw { mode: 'insert', errType: 'Error' }`：操作別、錯誤類別，以及(有時)機器代碼(`ECONNREFUSED`類、`ERR_`開頭、不大於99999的整數) |
-| `error`訂閱函數拋錯 | `console.log(errEmit)` | `error handler threw { mode: 'select', errType: 'Error' }` |
-
-```alias
-// 正式環境: console上只有標籤與摘要
-let wo = WOrm({ url, db, cl })
-
-// 除錯: 輸出標籤與遮罩後細節(連線憑證仍遮罩)
-let wd = WOrm({ url, db, cl, logDetail: true })
-
-// 轉送至自己的日誌，自行遮罩
-let wf = WOrm({
-    url, db, cl,
-    funLog: (label, safe, detail) => {
-        logger.info({ label, safe }) // safe不含個資
-        // detail含完整文字、鍵與值(僅連線憑證已遮罩)，離開行程前請自行遮罩
-    },
-})
-```
-
-**破壞性變更**(診斷輸出與遮罩改由wsemi之共用模組擁有，需`wsemi`≥1.9.31，不保留舊行為)：各函數 resolve 之內容、`change`與`error`事件之 payload 與時機皆與舊版相同(有固定預期值測試逐一比對)，改變的是下列輸出與錯誤值：
-
-- **`opt.logDetail`為`true`之輸出格式**：由舊版的`console.log(err)`裸輸出，改為`console.log(label, 錯誤之遮罩副本)`——多了標籤(`change handler threw`或`error handler threw`)，細節為遮罩後之**副本**(不沿用使用端之原型)，仍輸出至stdout。預設輸出(只有標籤與摘要)與`funLog`之引數不變。
-- **對外之錯誤值(各函數之`reject`、`error`事件之訊息引數、`save`/`del`/`delGfs`逐筆結果之`err`)**：舊版只對`new MongoClient(url)`解析連線字串失敗之錯誤做**原地**遮罩；本版起擴及**全部**外來錯誤值(驅動與後端拋出之錯誤、關閉連線之錯誤、使用端輸入之存取器於複製時拋出之值)：含連線憑證者(整串連線字串、帳密段、`帳號:密碼`並列形式、密碼(4字元以上)、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值、`authMechanismProperties`內之秘密屬性值、畸形連線字串之片段，含其百分比解碼、URL編碼等驅動可能回顯之形式，另含驅動回顯之`Unable to parse <主機位址> with URL`中不合主機樣式者)以`***`取代，如`Unable to parse *** with URL`。
-  - **含憑證者改為「同類別之副本」，不再原地改寫**：副本與原錯誤同類別(`instanceof`成立、原型與`code`等非憑證欄位保留)但不是同一個物件；不含憑證者仍為驅動原物件(身分不變)。
-  - **單獨之帳號不取代**(只遮憑證，與儲存路徑同)：例如查詢參數`proxyUsername`之值被驅動回顯時原樣(修改前會遮罩)；`帳號:密碼`並列形式、`proxyPassword`之值照遮。帳號段含`/`者，驅動回顯之`CORP/帳號`改為`***/***`(`/`兩側之片段各自遮罩；修改前為單一`***`)。
-  - **本套件自身以固定詞彙組成之錯誤不經遮罩**(`invalid id: …`、`invalid data: …`、`invalid find: …`、`invalid opt.<名>: …`)，即使密碼恰為其中之字樣也原樣(遮罩固定字串會讓缺口反推密碼)。
-  - 不含憑證之解析失敗(如`Invalid scheme, expected connection string to start with "mongodb://" or "mongodb+srv://"`)訊息與驅動原訊息完全相同。`opt.url`為`String`包裝物件(驅動接受)時同字串處理。
-- 摘要(`safe`)只含`mode`(本套件填入之固定操作別)、`errType`與`errCode`：`errType`為內建錯誤類別名(驅動之`MongoServerError`等類別一律列為`Error`)，`errCode`依wsemi宣告之集合(系統錯誤名、Node與TLS代碼，及MongoDB伺服端錯誤碼與其`codeName`，如`11000`)。
-- 未涵蓋：①驅動執行期的連線錯誤(認證失敗、連不上)由驅動產生，實測其訊息只含位址(`connect ECONNREFUSED 127.0.0.1:27017`)或固定文字(`Authentication failed.`)，不含帳密；若日後含憑證，同樣會被上列規則遮罩；②MongoDB驅動自身的日誌(`MONGODB_LOG_*`環境變數或`mongodbLogPath`選項，預設關閉，開啟後驅動會輸出指令與資料)與`process.emitWarning`(如過時選項警告)不經本套件的出口，也不受`funLog`控制；③短於4字元之密碼於對外錯誤值不取代(取代會把訊息中之同字樣一併吞掉，其本身也無保密價值；診斷輸出之細節不設下限，單獨帳號至少3字元)；其餘已知限制見wsemi之`getDiag`、`getDiagSecrets`、`maskDiagErr`說明。
-
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-orm-mongodb/WOrmMongodb.html).
+<!-- wpt:api:end -->
 
 ## Installation
 
 ### Using npm(ES6 module):
 ```alias
 npm i w-orm-mongodb
+```
+
+## 用法
+
+前置條件:本機已啟動 MongoDB(`127.0.0.1:27017`)。實例之方法為 `select(find)`、`selectByPk(pk)`、`insert(data, option)`、`insertBulk(data)`、`save(data, option)`、`del(data)`、`delAll(find)`、`insertGfs(data)`、`selectByPkGfs(pk)`、`delGfs(data)`、`delAllGfs(find)`,並發出 `change`、`error` 事件。
+
+```js
+import WOrm from 'w-orm-mongodb'
+
+let wo = WOrm({ url: 'mongodb://127.0.0.1:27017', db: 'worm', cl: 'users' })
+
+console.log(await wo.insert([{ id: 'peter', value: 123 }, { id: 'rosemary', value: 456 }]))
+// => { n: 2, nInserted: 2, ok: 1 }
+console.log(await wo.selectByPk('peter'))
+// => { id: 'peter', value: 123 }
+console.log(await wo.select({ value: { $gt: 200 } }))
+// => [ { id: 'rosemary', value: 456 } ]
+console.log(await wo.save({ id: 'peter', value: 321 }))
+// => [ { n: 1, nInserted: 0, nModified: 1, ok: 1 } ]
+console.log(await wo.del([{ id: 'peter' }, { id: 'rosemary' }]))
+// => [ { n: 1, nDeleted: 1, ok: 1 }, { n: 1, nDeleted: 1, ok: 1 } ]
+
+//GridFS
+console.log(await wo.insertGfs({ id: 'file-1', u8a: new Uint8Array([1, 2, 3]) }))
+// => { n: 1, nInserted: 1, ok: 1 }
+let f = await wo.selectByPkGfs('file-1')
+console.log(f.u8a.length)
+// => 3
+console.log(await wo.delGfs({ id: 'file-1' }))
+// => [ { n: 1, nDeleted: 1, ok: 1 } ]
 ```
 
 #### Example for collection
@@ -354,6 +245,160 @@ test()
 // change del
 // del then [ { n: 1, nDeleted: 1, ok: 1 } ]
 ```
+
+## 破壞性變更
+
+### 主鍵(`id`)只認自有可列舉之資料屬性，繼承者視為未帶(第569項，`w-orm-*`系列一致)
+
+列之`id`若為**繼承**(定義於原型鏈上，如`Object.create({ id: 'a9' })`、類別原型上之`get id()`、frozen原型，不論繼承值為字串、數字或物件)或**自有不可列舉**，視為「未帶主鍵」：MongoDB驅動(BSON)只序列化自有可列舉之屬性，但複製後之列仍會經原型讀得繼承之`id`而判為「已帶」，結果是寫入無`id`欄之列，或以繼承值為查詢條件覆寫、新增、刪除庫內同值之列。不設過渡期：
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| `insert`、`insertBulk`之列`id`為繼承字串，且`autoGenPk`為`true`或`false` | 寫入**無`id`欄**之列(`resolve`成功；與庫內同值之列亦不衝突) | `autoGenPk`為`true`：補新`id`(UUIDv7，自有可列舉之資料屬性)寫入，庫內同值之列原封不動；為`false`：整批`reject`，`invalid data[<k>].id, autoGenPk is false`，同批皆不寫入 |
+| `save`之列`id`為繼承字串 | 以繼承值為查詢條件：庫內有同值之列則**覆寫該列**(`nModified: 1`)，無則以該值新增(`$set`不含`id`，由查詢條件帶入) | 同上列(`autoGenPk`為`true`補新`id`新增；為`false`整批`reject`)，庫內同值之列不被覆寫 |
+| `del`、`delGfs`之列`id`為繼承字串(含`delGfs`之自有不可列舉者) | **刪除庫內同值之列／檔案** | 視為未給主鍵：該筆`ok: 0`附`err`(`invalid id: not a string at [data[<k>].id]`)，不刪除；每筆一次`error`事件，同批皆不合格時不連線 |
+| 繼承之`id`為數字、物件(給了而非字串) | `insert`、`insertBulk`整批`reject`、`save`該筆`ok: 0`(`invalid id: not a string …`)；`del`、`delGfs`該筆`ok: 0` | `insert`、`insertBulk`、`save`視為未帶(同上，補新`id`或整批`reject`)；`del`、`delGfs`不變(`invalid id: not a string …`) |
+| 繼承之`id`為空字串 | 已視為未帶(空字串本即為未帶) | 不變；`del`、`delGfs`仍為`invalid id: string is empty …` |
+| `insertGfs`之列`id`為繼承 | 淺拷貝之複本只含自有可列舉屬性，已視為未帶 | 不變 |
+| `id`為自有可列舉(含自有屬性遮蔽原型之同名屬性、自有存取器)、或`id`為`undefined`、`null`、鍵不存在、空字串 | — | 不變 |
+| 非主鍵欄之繼承欄位 | 不寫入(BSON只存自有可列舉屬性) | 不變(不在本規則範圍) |
+| `selectByPk`、`selectByPkGfs` | 收純量；傳入列物件回`null` | 不變 |
+
+判定先以既有路徑取值，值為未帶即短路；只有值為「給了」才查描述子(`propertyIsEnumerable`，不呼叫存取器)。補新`id`以`Object.defineProperty`定義為自有可列舉之資料屬性(原型之`id`為frozen或僅有getter時，賦值於嚴格模式會拋`TypeError`)。一般之資料物件(物件字面值、`JSON.parse`之結果)不受影響。
+
+### 讀取即拋錯(不可讀)之輸入依原失敗通道拒絕，不再被當成「無數據」或預設值(`w-orm-*`系列一致)
+
+呼叫端給的資料容器(`data`)、選項(`option`、`opt`)、主鍵參數(`selectByPk`、`selectByPkGfs`之`pk`)若**讀取即拋錯**(已撤銷之`Proxy`、`Symbol.toStringTag`或陷阱拋錯之物件、陣列`length`或`[0]`之讀取拋錯、拋錯之存取器等)，與「可讀而型別不符」分開處理：不可讀者以固定詞彙拒絕(`invalid <名稱>: must be a readable value`，不含原例外文字、不回顯值)，可讀而型別不符者維持既有處理。不設過渡期：
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| `insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`之`data`為讀取即拋錯者(如已撤銷之`Proxy`) | 與`5`、`'abc'`、`null`一併視為「無數據」，resolve正常結果(`{ n: 0, nInserted: 0, ok: 1 }`或`[]`)，無事件(1.9.68以前之wsemi為reject) | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次(數據參數為`null`)，不連線、不寫入、不刪除 |
+| `data`為可讀而型別不符(`5`、字串、`null`、`undefined`、`{}`、`[]`、`Map`等) | 視為「無數據」，resolve正常結果 | 不變 |
+| `insert`之`option`、`save`之`option`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯) | `reject`原生錯誤(如`Cannot perform 'get' on a proxy that has been revoked`)，不發`error`事件 | 整批`reject`：`invalid option: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
+| `insert`之`option.returnList`、`save`之`option.autoInsert`為讀取即拋錯者(含拋錯之存取器) | `returnList`被當成非布林而取預設`false`；`autoInsert`原值交給驅動(靜默不插入)；存取器拋錯者`reject`原生錯誤 | 整批`reject`：`invalid option.returnList: must be a readable value`、`invalid option.autoInsert: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
+| `option.returnList`可讀而非布林值(含`Boolean`包裝物件) | 取預設`false` | 不變(`save`之`option.autoInsert`可讀而非布林值之處理亦不變) |
+| `insertGfs`之`u8a`為讀取即拋錯者(值為已撤銷之`Proxy`等) | `invalid data[<k>].u8a` | `invalid data[<k>].u8a: must be a readable value`；`error`事件之數據參數為`null`(可讀而非`Uint8Array`者仍為`invalid data[<k>].u8a`，數據參數不變) |
+| 建構`opt`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯)或其`url`、`db`、`cl`、`autoGenPk`鍵為拋錯之存取器 | 同步`throw`原生錯誤或原例外 | 同步`throw`：`invalid opt: must be a readable value`、`invalid opt.<鍵>: must be a readable value` |
+| 建構`opt.autoGenPk`為讀取即拋錯之值(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 非布林值而取預設`true` | 同步`throw`：`invalid opt.autoGenPk: must be a readable value`(可讀而非布林值仍取預設`true`) |
+| 建構`opt.url`、`opt.db`、`opt.cl`為讀取即拋錯之非字串值 | 不檢核，建構成功(使用時才失敗) | 同步`throw`：`invalid opt.<名>: must be a readable value`(可讀之非字串值仍不檢核) |
+| 建構`opt`為`null`、`5`等可讀而型別不符 | 原生`TypeError` | 不變(不改寫) |
+| `selectByPk`、`selectByPkGfs`之主鍵參數`pk`為讀取即拋錯之物件(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 回傳`null`(與任何非字串之主鍵同一通道) | `reject`：`invalid pk: must be a readable value`；`error`事件於`reject`前恰發一次(數據參數為`null`)，不連線 |
+| `selectByPk`、`selectByPkGfs`之`pk`為可讀而非字串(`5`、`String`包裝物件、`{}`、`null`、`undefined`、空字串、含NUL或孤立代理字元之字串等) | 回傳`null` | 不變(回傳`null`，不連線、不發事件) |
+| 容器可讀而其成員為拋錯之存取器：建構`opt`之`url`、`db`、`cl`、`autoGenPk`，`option.returnList`、`option.autoInsert`，長度為1之陣列`data`而`[0]`為存取器 | 同步`throw`或`reject`存取器所拋之原例外(其文字由呼叫端之物件決定，可能含機敏字串) | 於讀取處捕捉並轉為同列之固定詞彙(`invalid opt.<鍵>: …`、`invalid option.<鍵>: …`、`invalid data: …`)，不含存取器所拋之原例外文字，依該入口之原失敗通道拒絕 |
+| `select`、`delAll`、`delAllGfs`之`find`為讀取即拋錯之物件 | `reject`：`invalid find: an exception was thrown while reading the condition at [find]` | 不變(條件(find)白名單) |
+
+判定方式：wsemi之`chkReadable`僅於判斷函數(`iseobj`、`isearr`等)回`false`之分支內才探針，有效輸入不經探針、不多讀；讀取範圍與判斷函數逐項同源(自有鍵只對標籤為`[object Object]`者讀，故`Buffer`、型別陣列、`Map`、`String`包裝物件等視為「可讀而型別不符」，不展開其索引鍵)。`chkReadable`不呼叫存取器，陣列`[0]`為拋錯之存取器者由套件於分支內自讀。`opt.logDetail`、`opt.funLog`之讀取由wsemi之`getDiag`擁有(不可讀者視為未給)，不在本變更範圍。
+
+**資料內部之巢狀不可讀值(複製階段)**：資料元素或巢狀值不可讀(如`data = [已撤銷之Proxy]`、長度大於1之陣列其後之元素為拋錯之存取器、`id`為`Proxy`或拋錯之存取器、其他欄位或`u8a`欄為拋錯之存取器、陷阱拋錯之物件)，於資料複製處(`insert`、`insertBulk`、`save`、`del`為深拷貝；`insertGfs`為陣列元素之讀取與展開；`delGfs`為陣列元素與其`id`之讀取)拋錯者，與頂層不可讀走同一通道：
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| 複製處拋錯(`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`；含可讀而無法複製者，如原型為`null`之`Date`、過深之巢狀) | `reject`該物件所拋之原例外(文字由呼叫端之物件決定，可能含機敏字串)；`insert`、`insertBulk`、`save`、`del`不發`error`事件，`insertGfs`、`delGfs`發一次且數據參數為呼叫端原值 | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次、數據參數為`null`；不連線、不補值、不寫入、不刪除。複製處不分辨拋錯之原因，亦不轉出其例外文字 |
+| `insertGfs`、`delGfs`之`id`為不可讀之值(已撤銷之`Proxy`、`Symbol.toStringTag`或`ownKeys`陷阱拋錯之物件等；非自有存取器) | `insertGfs`：`invalid id: not a string …`；`delGfs`：該筆`ok: 0`附`invalid id: not a string …`(與`insert`系之原例外不一致) | 同上列(整批`reject`、`invalid data: must be a readable value`)，與`insert`系一致；探針只置於「`id`給了而非字串」之分支內 |
+
+GFS系之處置：`insertGfs`、`delGfs`不深拷貝(`insertGfs`僅寫入`id`與`u8a`，`delGfs`僅讀`id`，其餘欄位不寫入、不讀取亦不檢核)，故只有實際讀取之處才算「複製處」：`insertGfs`之元素讀取、展開(拋錯之存取器、`ownKeys`陷阱拋錯之元素、已撤銷之`Proxy`元素)與`id`、`u8a`之值；`delGfs`之元素讀取與`id`；其餘欄位(如`delGfs`、`insertGfs`之非`id`／`u8a`欄為已撤銷之`Proxy`或巢狀值不可讀)不被讀取，維持成功。範圍只到複製處為止：複製**之後**讀取原型上之存取器、繼承之存取器、`Error`值之`message`等所拋者(如`Object.create({ get id() { throw … } })`於`insert`、`insertBulk`、`save`、`del`)屬外來錯誤之診斷出口，維持原例外(經`outErr`遮除連線憑證)，不在本變更範圍；此原例外文字由呼叫端之物件決定，請勿於其中放置機敏字串。
+
+**入口階段拒絕之`error`事件**(上列不可讀拒絕，含頂層、選項、存取器、巢狀值、`insertGfs`之`u8a`值、`selectByPk`之`pk`)之數據參數一律為`null`(不把不可讀之值交給訂閱函數)；入口階段之後之整批拒絕(如`invalid id: not a string`、`autoGenPk`為`false`而缺`id`、`invalid data: string contains lone surrogate`、`insertGfs`之`u8a`可讀而非`Uint8Array`)與逐筆失敗之數據參數不變。
+
+### 給了而不合格之主鍵(`id`)一律拒絕，不再靜默替換為新`id`(詳見下方「Primary key」)
+
+主鍵為資料之身分，呼叫端給了錯值卻被換成新`id`寫入，事後無從對應。本版起，**只有**`id`為`undefined`、`null`(含鍵不存在)與空字串(既有文件化之行為)視為「未帶主鍵」，其餘一律視為「給了」；給了而非字串(數字、布林、物件、陣列、`String`包裝物件、`Symbol`、`BigInt`等)者**拒絕**，不補值、不替換，不設過渡期：
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| `insert`、`insertBulk`、`insertGfs`、`save`之`id`為數字、布林、物件、陣列、`Symbol`、`BigInt`、`Date`、函式等非字串，且`autoGenPk`為`true` | 視為未帶而自動產生新`id`並寫入(如`insert({ id: 5 })`寫入的是新產生之`id`，原值消失) | `insert`、`insertBulk`、`insertGfs`整批`reject`且不寫入任何一筆；`save`該筆`ok: 0`附`err`，同批其他筆照常。訊息皆為`invalid id: not a string at [data[<k>].id]`(固定詞彙、不回顯值) |
+| 同上，且`autoGenPk`為`false` | `reject`：`invalid data[<k>].id, autoGenPk is false`(`save`亦同，整批) | 同上列(依主鍵檢核拒絕，不隨`autoGenPk`改變)；`save`改為該筆`ok: 0`附`err`，不再整批`reject` |
+| `String`包裝物件(`new String('a')`)作為`id` | 舊版即拒收(`invalid id: not a string …`)；wsemi 1.9.69起其判斷函數不收包裝物件，以其判定「未帶」之套件改為把它靜默換成新`id`寫入 | 拒收(`invalid id: not a string …`)，與舊版一致 |
+| `insertGfs`之`id`為讀取即拋錯或已撤銷之`Proxy` | 同上，被換成新`id` | 第557項全族對齊輪起(見上節末)：`reject`：`invalid data: must be a readable value`(曾為`invalid id: not a string …`)；`id`為可讀而非字串者仍為`invalid id: not a string …` |
+| `id`為`undefined`、`null`、鍵不存在、空字串 | `autoGenPk`為`true`自動產生；為`false`整批`reject`(`invalid data[<k>].id, autoGenPk is false`) | 不變 |
+| `del`、`delGfs`、`selectByPk`、`selectByPkGfs`之`id`/`pk`為非字串 | 該筆`ok: 0`附`err`；`selectByPk`、`selectByPkGfs`回`null` | 不變(`selectByPk`、`selectByPkGfs`之`pk`為「讀取即拋錯」者例外，見上節) |
+| `opt.autoGenPk`、`insert`之`option.returnList`給了非布林值(含`Boolean`包裝物件) | 部分以包裝物件之真假值生效(如`new Boolean(false)`視為真) | 非布林值一律忽略並用預設(`autoGenPk`為`true`、`returnList`為`false`)，不拒絕 |
+
+`insert`、`insertBulk`、`save`、`del`對「讀取即拋錯或已撤銷之`Proxy`」作為`id`者(或`id`為會拋錯之存取器)，於資料複製階段即整批`reject`：`invalid data: must be a readable value`(`error`事件恰一次、數據參數為`null`；第557項全族對齊輪起，原為該物件所拋之原例外且不發`error`事件)，不走`invalid id`詞彙，同樣不補值、不寫入、不刪除；`delGfs`對此類`id`亦同(原為該筆`ok: 0`)。
+
+### 字串良構檢核(`w-orm-*`系列一致，詳見下方「字串良構檢核」)
+
+MongoDB的BSON會把孤立代理字元(UTF-16代理對被拆開後只剩一半，`String.prototype.isWellFormed()`為`false`者)無聲改寫為`U+FFFD`，使不同的`id`寫成同一個`id`(`insert`誤判已存在、`save`覆寫他筆、`del`誤刪他筆、`selectByPk`命中他筆)，文件內不同鍵名撞成同一鍵(值被覆蓋)，寫入值與讀回值不同。本版起於到達MongoDB之前檢核並拒收，不設過渡期：
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| 主鍵`id`含孤立代理字元或NUL | 被BSON改寫為`U+FFFD`(NUL則照存)而命中或覆寫他筆 | `insert`/`insertBulk`/`insertGfs`整批`reject`且不寫入任何一筆；`save`/`del`/`delGfs`該筆`ok: 0`附`err`，同批其他筆照常；`selectByPk`/`selectByPkGfs`回`null` |
+| 寫入資料(`insert`/`insertBulk`/`save`)之字串值、鍵名(含巢狀物件、陣列元素、`Map`/`Set`內容)含孤立代理字元 | 被BSON改寫為`U+FFFD`，鍵名撞鍵時值被覆蓋 | `insert`/`insertBulk`整批`reject`；`save`該筆`ok: 0`附`err`。值與鍵名之NUL不檢查(鍵名含NUL仍由驅動拒收) |
+| `opt.url`、`opt.db`、`opt.cl`含孤立代理字元 | 兩個不同名稱改寫後共用同一資料表 | 建構時`throw` |
+| 非字串、空字串之`id`的`del`/`delGfs`錯誤訊息 | `invalid id[<回顯值>]` | 固定詞彙、不回顯值：`invalid id: not a string at [data[<k>].id]`、`invalid id: string is empty at [data[<k>].id]` |
+| `String`包裝物件(`new String('a')`)作為`id` | 被BSON以字元索引存成子文件(`{ 0: 'a' }`)，`selectByPk('a')`查不到 | 視為非字串而拒收(`invalid id: not a string …`) |
+| `delGfs`之`id`含NUL或孤立代理字元 | 該筆`ok: 0`，`err`為`invalid find: …` | 該筆`ok: 0`，`err`為`invalid id: … at [data[<k>].id]`，且`insertGfs`同樣拒收，不再有「可寫入卻刪不掉」之不對稱 |
+| 建構後改動`opt.url`/`opt.db`/`opt.cl` | 每次呼叫皆重讀`opt`，改動即時生效 | 建構時即取值並檢核，其後一律使用該值(檢查之值即使用之值)，建構後改動`opt`不影響已建立之實例，須重新建構 |
+| `opt.url`無效(如`http://…`、`mongodb://`、`not a url`) | `selectByPk`、`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`selectByPkGfs`、`delGfs`同步`reject`但**不發`error`事件** | 11個函數一致：`reject`，且`error`事件於`reject`前恰發一次 |
+
+錯誤訊息一律為固定詞彙、不回顯值，與`select`/`delAll`之`invalid find`同一系列詞彙(見下方「字串良構檢核」)。
+
+### 條件(find)白名單
+
+`select(find)`、`delAll(find)`、`delAllGfs(find)`之條件(find)改為**系列條件白名單**(`w-orm-*`系列一致，詳見下方「條件(find)白名單」)，白名單外之輸入一律於到達MongoDB之前以`invalid find: 原因 at [路徑]`整批`reject`，不設過渡期：
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| `$regex`、`$options`、`$exists`、`$not`、`$nor`、`$where`、`$expr`、`$text`、`$jsonSchema`、`$comment`、`$type`、`$mod`、`$elemMatch`、`$size`、`$all`、地理空間等運算子 | 交由MongoDB伺服器處理(`$where`字串會於伺服器執行) | `reject` |
+| 點路徑(`{ 'a.b': 1 }`)、含連字號或空白之欄名、欄位層`$and`/`$or`、RegExp值、陣列值、巢狀物件等值 | 交由MongoDB伺服器處理 | `reject` |
+| 頂層為`null`、陣列、字串、數字、布林、函數、`Date`、`Map`、`Set`、類別實例等非條件物件 | 部分被驅動拒收；`Map`、`Set`、類別實例、僅Symbol鍵之物件被放行 | 一律`reject`，不視為`{}` |
+| 函數值、Symbol值、不可列舉鍵、稀疏陣列之洞 | 被BSON序列化略過，條件消失(`delAll`刪光全表) | `reject` |
+| 存取器(getter)屬性、Symbol鍵 | 存取器於序列化時被執行；Symbol鍵被忽略 | `reject` |
+| `undefined`值 | 被序列化為`null`，命中欄位為`null`或缺欄之數據 | `reject` |
+| NaN、±Infinity、無效`Date`、BigInt、Buffer、字串含NUL或孤立代理字元 | 依BSON表示交由MongoDB伺服器比對(多半無命中) | `reject` |
+| `$nin: []`、`$and: [{}]`、`$or: [{}]`、`$expr: true` | 條件為恆真，`delAll`刪光全表 | `reject` |
+| `$and: []`、`$or: []` | 由MongoDB伺服器拒收 | `reject`(改為連線前拒收，訊息為`invalid find: ...`) |
+| `{ f: {} }`、`{ f: { $ne: [20] } }` 等文件值或陣列值之等值比對 | 交由MongoDB伺服器依文件值或陣列值比對 | `reject` |
+| `$gt`、`$gte`、`$lt`、`$lte`之`null`值，`$in`、`$nin`元素含`null` | 交由MongoDB伺服器處理 | `reject`(`null`僅可用於欄位等值、`$eq`、`$ne`) |
+| `delAllGfs`之GridFS條件 | `metadata.*`等點路徑可用 | 同一白名單，點路徑不可用(`delGfs`之`id`含NUL或孤立代理字元者改由主鍵檢核拒收，見上方「字串良構檢核」) |
+
+未變：`{}`、未給、`undefined`皆代表全部；白名單內之條件，命中集合不變(MongoDB式語意)；`select`回傳仍不含`_id`。需要被移除之功能者(如模糊比對)，請改為`select`後於記憶體過濾。
+
+### 診斷輸出與對外錯誤值之遮罩(`opt.logDetail`、`opt.funLog`，`w-orm-*`系列一致)
+
+本套件自行輸出的只有一種情形：`change`或`error`事件的訂閱函數拋錯(該錯誤不影響操作結果，故僅被吞下並輸出)。所有輸出皆經**單一出口**：[wsemi](https://github.com/yuda-lyu/wsemi)之`getDiag`(遮罩、摘要、輸出規則皆由wsemi之共用模組`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`擁有，各函數之用法與已知限制見其說明；本套件只宣告秘密來源、代碼集合與具名樣式，不另寫遮罩)。服務的console常被收進日誌系統，訂閱函數所拋錯誤的訊息可能帶有主鍵(下游系統中可能是使用者識別或電子郵件)、資料值或連線字串，不應預設落入日誌，故**預設只輸出固定標籤與不含個資之摘要**。連線字串與帳密(`opt.url`整串、帳密段、密碼、URL編碼與解碼形式、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值，如`tlsCertificateKeyFilePassword`、`proxyPassword`、`proxyUsername`與`authMechanismProperties`內的`AWS_SESSION_TOKEN`)於**診斷輸出之任何管道**(預設、`logDetail`、`funLog`)一律以`***`取代。
+
+| 選項 | 預設 | 說明 |
+|---|---|---|
+| `opt.logDetail` | `false` | 為`true`時於console輸出標籤與遮罩後之細節(`console.log(label, 訂閱函數所拋之錯誤之遮罩副本)`)。可能含資料值與id，**僅供除錯**。非`true`之值一律忽略並用預設(型別錯誤處理同`opt.autoGenPk`)。 |
+| `opt.funLog` | 無 | 函數`(label, safe, detail)`。給予時診斷輸出**只**交給它、不寫console。`label`為固定標籤，`safe`為不含個資之摘要(只含`mode`、`errType`、`errCode`)，`detail`為完整細節(無細節時不帶此引數)，其中連線憑證已以`***`取代，供使用端自行遮罩或轉送至自己的日誌。`detail`是**遮罩拷貝**且有大小與深度上限(規則見wsemi之`maskDiagCopy`)，不會執行使用端的getter、自訂`inspect`等程式，不改動原物件。非函數之值忽略；`funLog`拋錯、回傳reject之原生promise，皆不影響操作。 |
+
+兩個選項皆於建構時取值，其後改動`opt`不影響已建立之實例。
+
+預設輸出：
+
+| 位置 | 舊版 | 現在 |
+|---|---|---|
+| `change`訂閱函數拋錯 | `console.log(err)`：整個錯誤，含訂閱函數自行放入訊息的任何內容 | `change handler threw { mode: 'insert', errType: 'Error' }`：操作別、錯誤類別，以及(有時)機器代碼(`ECONNREFUSED`類、`ERR_`開頭、不大於99999的整數) |
+| `error`訂閱函數拋錯 | `console.log(errEmit)` | `error handler threw { mode: 'select', errType: 'Error' }` |
+
+```alias
+// 正式環境: console上只有標籤與摘要
+let wo = WOrm({ url, db, cl })
+
+// 除錯: 輸出標籤與遮罩後細節(連線憑證仍遮罩)
+let wd = WOrm({ url, db, cl, logDetail: true })
+
+// 轉送至自己的日誌，自行遮罩
+let wf = WOrm({
+    url, db, cl,
+    funLog: (label, safe, detail) => {
+        logger.info({ label, safe }) // safe不含個資
+        // detail含完整文字、鍵與值(僅連線憑證已遮罩)，離開行程前請自行遮罩
+    },
+})
+```
+
+**破壞性變更**(診斷輸出與遮罩改由wsemi之共用模組擁有，需`wsemi`≥1.9.31，不保留舊行為)：各函數 resolve 之內容、`change`與`error`事件之 payload 與時機皆與舊版相同(有固定預期值測試逐一比對)，改變的是下列輸出與錯誤值：
+
+- **`opt.logDetail`為`true`之輸出格式**：由舊版的`console.log(err)`裸輸出，改為`console.log(label, 錯誤之遮罩副本)`——多了標籤(`change handler threw`或`error handler threw`)，細節為遮罩後之**副本**(不沿用使用端之原型)，仍輸出至stdout。預設輸出(只有標籤與摘要)與`funLog`之引數不變。
+- **對外之錯誤值(各函數之`reject`、`error`事件之訊息引數、`save`/`del`/`delGfs`逐筆結果之`err`)**：舊版只對`new MongoClient(url)`解析連線字串失敗之錯誤做**原地**遮罩；本版起擴及**全部**外來錯誤值(驅動與後端拋出之錯誤、關閉連線之錯誤、使用端輸入之存取器於複製時拋出之值)：含連線憑證者(整串連線字串、帳密段、`帳號:密碼`並列形式、密碼(4字元以上)、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值、`authMechanismProperties`內之秘密屬性值、畸形連線字串之片段，含其百分比解碼、URL編碼等驅動可能回顯之形式，另含驅動回顯之`Unable to parse <主機位址> with URL`中不合主機樣式者)以`***`取代，如`Unable to parse *** with URL`。
+  - **含憑證者改為「同類別之副本」，不再原地改寫**：副本與原錯誤同類別(`instanceof`成立、原型與`code`等非憑證欄位保留)但不是同一個物件；不含憑證者仍為驅動原物件(身分不變)。
+  - **單獨之帳號不取代**(只遮憑證，與儲存路徑同)：例如查詢參數`proxyUsername`之值被驅動回顯時原樣(修改前會遮罩)；`帳號:密碼`並列形式、`proxyPassword`之值照遮。帳號段含`/`者，驅動回顯之`CORP/帳號`改為`***/***`(`/`兩側之片段各自遮罩；修改前為單一`***`)。
+  - **本套件自身以固定詞彙組成之錯誤不經遮罩**(`invalid id: …`、`invalid data: …`、`invalid find: …`、`invalid opt.<名>: …`)，即使密碼恰為其中之字樣也原樣(遮罩固定字串會讓缺口反推密碼)。
+  - 不含憑證之解析失敗(如`Invalid scheme, expected connection string to start with "mongodb://" or "mongodb+srv://"`)訊息與驅動原訊息完全相同。`opt.url`為`String`包裝物件(驅動接受)時同字串處理。
+- 摘要(`safe`)只含`mode`(本套件填入之固定操作別)、`errType`與`errCode`：`errType`為內建錯誤類別名(驅動之`MongoServerError`等類別一律列為`Error`)，`errCode`依wsemi宣告之集合(系統錯誤名、Node與TLS代碼，及MongoDB伺服端錯誤碼與其`codeName`，如`11000`)。
+- 未涵蓋：①驅動執行期的連線錯誤(認證失敗、連不上)由驅動產生，實測其訊息只含位址(`connect ECONNREFUSED 127.0.0.1:27017`)或固定文字(`Authentication failed.`)，不含帳密；若日後含憑證，同樣會被上列規則遮罩；②MongoDB驅動自身的日誌(`MONGODB_LOG_*`環境變數或`mongodbLogPath`選項，預設關閉，開啟後驅動會輸出指令與資料)與`process.emitWarning`(如過時選項警告)不經本套件的出口，也不受`funLog`控制；③短於4字元之密碼於對外錯誤值不取代(取代會把訊息中之同字樣一併吞掉，其本身也無保密價值；診斷輸出之細節不設下限，單獨帳號至少3字元)；其餘已知限制見wsemi之`getDiag`、`getDiagSecrets`、`maskDiagErr`說明。
 
 ## Return values
 
@@ -835,3 +880,6 @@ test()
 // delAllGfs { n: 2, nDeleted: 2, ok: 1 }
 
 ```
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-orm-mongodb/WOrmMongodb.html).
