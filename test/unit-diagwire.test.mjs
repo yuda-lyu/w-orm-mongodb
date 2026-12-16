@@ -81,6 +81,9 @@ describe('wsemi共用語料之接線(D5): wire子集 x 本套件之真實呼叫�
         A11: 'n/a(本套件不直接用genDiagFunLog; getDiag之safeKeys宣告見O15)',
         C14: 'n/a(pg之DatabaseError形態; 本套件未宣告types, 驅動錯誤之errType恆為Error, 見state已知缺口1)',
         U22: 'n/a(本套件以urls宣告連線來源, 不用conns)',
+        //wsemi 1.9.116新增之案R28: 共用連線資源於副本內換為[Object]屬maskDiagErr之值形態行為(不靠宣告選項), 本套件之reject經diag.err、funLog之detail經遮罩拷貝故適用;
+        //mongodb驅動未見把連線物件掛在錯誤上(每次操作各建MongoClient), 此案驗的是接線: 使用端程式(資料之toBSON等)可於驅動呼叫內拋出任意錯誤
+        R28: 'detail+reject',
     }
 
     it('分類完整: 語料wire案(含wsemi日後新增者)皆已於DISPOSITION表處置', function() {
@@ -262,6 +265,24 @@ describe('wsemi共用語料之接線(D5): wire子集 x 本套件之真實呼叫�
         let { w: w2 } = build({}, { url: ctx.sec.url, funLog: (...a) => got.push(a) })
         await fire(w2, value)
         assert.strictEqual(c.expect.check({ e: value, r: r.rej, c: got[0][2] }, ctx), true)
+    })
+
+    it('R28(adapt) 錯誤持有共用之連線資源(agent、socket、http2之Session、undici分派器), 11函數之主要接縫與ctor接縫之reject皆為副本且該等為[Object], 期望同語料; error事件為遮罩後訊息', async function() {
+        let c = byId('R28')
+        let targets = Object.entries(ops).map(([name, o]) => [name, o.fn, o.seam])
+        targets.push(['insert:ctor', ops.insert.fn, 'ctor'])
+        for (let [name, fn, seam] of targets) {
+            let ctx = ctxOf()
+            let value = c.make(ctx)
+            //前提: 未經遮罩之原值不符語料期望(本案有鑑別力)
+            assert.notStrictEqual(dc.verify(c, value, ctx), null, name)
+            let { w } = build(specOf(seam, () => value), { url: ctx.sec.url })
+            let r = await run(w, fn)
+            assert.ok(r.has, `${name} 應reject`)
+            assert.notStrictEqual(r.rej, value, name)
+            assert.strictEqual(dc.verify(c, r.rej, ctx), null, name)
+            assert.ok(r.evs.every((x) => x[1] === 'failed ***'), `${name} ${JSON.stringify(r.evs)}`)
+        }
     })
 
 })
