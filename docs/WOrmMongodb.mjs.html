@@ -64,13 +64,15 @@ import genPm from 'wsemi/src/genPm.mjs'
 import genIDSeq from 'wsemi/src/genIDSeq.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isarr from 'wsemi/src/isarr.mjs'
 import isearr from 'wsemi/src/isearr.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
-import isnum from 'wsemi/src/isnum.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 import isu8arr from 'wsemi/src/isu8arr.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
 
@@ -96,6 +98,8 @@ import pmSeries from 'wsemi/src/pmSeries.mjs'
  * 錯誤訊息為固定詞彙、不回顯值，如invalid id: string contains lone surrogate at [data[1].id]、invalid data: string contains lone surrogate at [data[1].meta.tags[0]]。
  * 詳見README之字串良構檢核。
  *
+ * 建構子不改寫呼叫端傳入之opt(R-OPTPURE-01)：opt.url、opt.db、opt.cl未給或為假值時之預設值只存於實例內部，不寫回opt；凍結、不可擴充或屬性不可寫之opt亦可建構，建構失敗(throw)時opt亦維持原狀。
+ *
  * 讀取即拋錯之輸入(R-READABLE-01，w-orm系列一致)：呼叫端給的資料容器(data)、選項(option、opt)、主鍵(selectByPk、selectByPkGfs之pk)若讀取即拋錯(已撤銷之Proxy、Symbol.toStringTag或陷阱拋錯之物件、陣列length或[0]之讀取拋錯、拋錯之存取器)，
  * 與[可讀而型別不符]分開處理(由wsemi之chkReadable辨識，且僅於判斷函數回false之分支內才探針，有效輸入不多讀)：
  * insert、insertBulk、save、del、insertGfs、delGfs之data不可讀者整批reject(error事件於reject前恰發一次，不連線、不寫入、不刪除)，訊息為固定詞彙invalid data: must be a readable value，
@@ -120,6 +124,9 @@ import pmSeries from 'wsemi/src/pmSeries.mjs'
  * 不含憑證者原樣(身分不變)，單獨之帳號不遮；本套件自身以固定詞彙組成之錯誤不經遮罩。
  * 各操作之resolve內容與事件payload不受診斷輸出影響。詳見README之Diagnostic output。
  *
+ * 逐筆結果之err與error事件之訊息(R-ERRMSG-01)：取自被拋出之值(wsemi之getErrorMessage，對任何值皆不拋錯，含無原型物件、已撤銷之Proxy、message存取器拋錯者)，非空之message原樣；
+ * 取不到任何內容(空訊息，如new Error('')、undefined、null、空字串)者為固定詞彙unknown error，故ok為0之逐筆結果其err恆為非空字串。
+ *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {String} [opt.url='mongodb://127.0.0.1:27017'] 輸入連接資料庫字串，預設'mongodb://127.0.0.1:27017'
@@ -140,10 +147,12 @@ function WOrmMongodb(opt = {}) {
 
 
     //readKey, 讀取opt之鍵: opt為已撤銷之Proxy、陷阱拋錯者(opt本身不可讀)或該鍵為拋錯之存取器(該鍵不可讀)依throwUnreadable拋錯;
-    //opt為null等原始值屬可讀而型別不符, 維持既有行為(原樣拋出原生錯誤, 不改寫)
+    //opt為null等原始值屬可讀而型別不符, 維持既有行為(原樣拋出原生錯誤, 不改寫);
+    //以Reflect.get取值(對物件與opt[key]相同, 含存取器與Proxy之get陷阱), 對原始值(null、數字、字串等)於此即拋原生TypeError,
+    //不再依賴[寫回預設值時才拋](建構子不寫回呼叫端之opt, R-OPTPURE-01)
     function readKey(key) {
         try {
-            return opt[key]
+            return Reflect.get(opt, key)
         }
         catch (err) {
             if (opt === null || (typeof opt !== 'object' &amp;&amp; typeof opt !== 'function')) {
@@ -157,16 +166,12 @@ function WOrmMongodb(opt = {}) {
     }
 
 
-    //default
-    if (!readKey('url')) {
-        opt.url = 'mongodb://127.0.0.1:27017'
-    }
-    if (!readKey('db')) {
-        opt.db = 'worm'
-    }
-    if (!readKey('cl')) {
-        opt.cl = 'test'
-    }
+    //url, db, cl, 建構時取值(各鍵只讀一次), 未給或為假值(undefined、null、空字串、0、false等)者取預設值;
+    //預設值只存於此區域變數, 不寫回呼叫端之opt(opt為呼叫端所有, 可為凍結、不可擴充或屬性不可寫之物件, 且建構失敗時亦不得留下預設值, R-OPTPURE-01),
+    //其後一律使用此處之值(檢查之值即使用之值), 建構後改動opt不影響本實例
+    let url = readKey('url') || 'mongodb://127.0.0.1:27017'
+    let db = readKey('db') || 'worm'
+    let cl = readKey('cl') || 'test'
 
 
     //autoGenPk, 預設開啟, 為false時主鍵一律由呼叫端自備, 套件不產生亦不補救
@@ -182,13 +187,10 @@ function WOrmMongodb(opt = {}) {
     }
 
 
-    //url, db, cl, 建構時取值並檢核, 其後一律使用此處之值(檢查之值即使用之值), 建構後改動opt不影響本實例
-    //孤立代理字元於BSON會被改寫為U+FFFD, 使兩個不同名稱共用同一資料表, 故不合格者於建構時往外拋; 僅檢核字串, 其餘型別維持既有行為(不可讀者除外, 依throwUnreadable拋錯)
-    let url = readKey('url')
-    let db = readKey('db')
-    let cl = readKey('cl')
+    //check url, db, cl, 檢核上列已取得之值(不再讀opt)
+    //孤立代理字元於BSON會被改寫為U+FFFD, 使兩個不同名稱共用同一資料表, 故不合格者於建構時往外拋; 僅檢核原始字串(wsemi之isstr, 包裝物件不收), 其餘型別維持既有行為(不可讀者除外, 依throwUnreadable拋錯)
     each({ url, db, cl }, function(v, name) {
-        if (typeof v === 'string') {
+        if (isstr(v)) {
             let r = chkOrmStr(v, { nul: false })
             if (r !== null) {
                 throw new Error(`invalid opt.${name}: ${r}`)
@@ -210,6 +212,10 @@ function WOrmMongodb(opt = {}) {
         patterns: ['mongoHostEcho'],
         safeKeys: ['mode'],
     })
+
+
+    //msgUnknown, 錯誤值取不到任何訊息(空訊息)時之固定詞彙(R-ERRMSG-01), 與w-orm-*系列同詞彙; 本套件自身之詞彙, 不經遮罩
+    let msgUnknown = 'unknown error'
 
 
     //ours, ownErr, 本套件自身以固定詞彙組成之錯誤(含wsemi之cvOrmFind): 不經diag.err(對固定字串挖空會讓缺口反推短密碼);
@@ -253,9 +259,14 @@ function WOrmMongodb(opt = {}) {
 
 
     //outMsg, 逐筆結果err欄位之字串(save、del、delGfs之逐筆失敗): 逐筆失敗皆來自驅動呼叫(updateOne、deleteOne、delGfs之查找與刪除)之外來值, 其訊息經diag.mask;
-    //本套件自身以固定詞彙組成之逐筆err(err: msgBad類)不經此函數(delGfs逐筆之cvFind對已經chkPk檢核之id不會失敗, 故此處不會收到ours登記之錯誤)
+    //本套件自身以固定詞彙組成之逐筆err(err: msgBad類)不經此函數(delGfs逐筆之cvFind對已經chkPk檢核之id不會失敗, 故此處不會收到ours登記之錯誤);
+    //訊息為空而補上之固定詞彙unknown error亦屬本套件自身之詞彙, 不經diag.mask(對固定字串挖空會讓缺口反推短密碼, 如密碼恰為error時變成unknown ***, 且與整批error事件不經遮罩者不一致)
     function outMsg(err) {
-        return diag.mask(getErrMsg(err))
+        let msg = getErrorMessage(err)
+        if (msg === '') {
+            return msgUnknown
+        }
+        return diag.mask(msg)
     }
 
 
@@ -332,21 +343,20 @@ function WOrmMongodb(opt = {}) {
 
 
     /**
-     * 取錯誤訊息字串，供逐筆結果之err欄位使用
+     * 取錯誤訊息字串，供逐筆結果之err欄位與error事件使用
+     * 註: 訊息由wsemi之getErrorMessage取得(對任何輸入永不拋錯，含無原型物件、已撤銷之Proxy、message存取器拋錯者；非空之message原樣)，
+     * 取不到任何內容(空訊息，如new Error('')、undefined、null、空字串)者補固定詞彙unknown error，令ok為0之逐筆結果其err恆為非空字串(R-ERRMSG-01)
      *
      * @ignore
-     * @param {Error|String} err 輸入錯誤物件或字串
-     * @returns {String} 回傳錯誤訊息字串
+     * @param {*} err 輸入錯誤物件、字串或任意被拋出之值
+     * @returns {String} 回傳錯誤訊息字串，恆為非空字串
      */
     function getErrMsg(err) {
-
-        //message
-        let message = get(err, 'message')
-        if (isestr(message)) {
-            return message
+        let msg = getErrorMessage(err)
+        if (msg === '') {
+            return msgUnknown
         }
-
-        return String(err)
+        return msg
     }
 
 
@@ -1024,11 +1034,12 @@ function WOrmMongodb(opt = {}) {
                 //重複鍵錯誤時仍可由result取得實際插入筆數
                 nInserted = get(err, 'result.insertedCount', 0)
 
-                //kpSkip, 記錄未插入者於輸入內之位置
+                //kpSkip, 記錄未插入者於輸入內之位置: index須為有效陣列索引(wsemi之iseint, use為index, 即0~4294967294之整數, 0有效; 小數、負數、Infinity、超出範圍者不記),
+                //記錄時用轉換後之整數值(整數字串形式如' 1 '、'1.0'依其整數值, R-INSERTIDX-01)
                 each(get(err, 'writeErrors', []), function(v) {
                     let k = get(v, 'index', get(v, 'err.index'))
-                    if (isnum(k)) {
-                        kpSkip[k] = true
+                    if (iseint(k, { use: 'index' })) {
+                        kpSkip[Number(k)] = true
                     }
                 })
 
@@ -1910,11 +1921,11 @@ function WOrmMongodb(opt = {}) {
 
             //check, id與u8a之值為不可讀者(已撤銷之Proxy、Symbol.toStringTag拋錯之物件等)亦與頂層不可讀同一通道, 且先於逐筆檢核;
             //探針置於判斷失敗之分支內才執行(有效輸入不多讀): id僅探針給了而非字串者(未帶id者由procPk處理), u8a僅探針非Uint8Array者;
-            //isu8arr之判定結果記於u8aOks, 其後逐筆檢核沿用(u8a之標籤僅讀一次, 同修改前)
+            //isu8arr之判定結果記於u8aOks, 其後逐筆檢核沿用(不重判; wsemi 1.9.79起isu8arr以內部槽判定, 不讀u8a之Symbol.toStringTag)
             let u8aOks = []
             each(rows, function(v, k) {
                 let id = v.id
-                if (id !== undefined &amp;&amp; id !== null &amp;&amp; typeof id !== 'string' &amp;&amp; isUnreadable(id)) {
+                if (id !== undefined &amp;&amp; id !== null &amp;&amp; !isstr(id) &amp;&amp; isUnreadable(id)) {
                     throw mkReadErr('data')
                 }
                 u8aOks[k] = isu8arr(v.u8a)
@@ -2231,7 +2242,7 @@ function WOrmMongodb(opt = {}) {
             each(ids, function(id, k) {
                 let msg = chkPk(id, k)
                 if (msg !== null) {
-                    if (id !== undefined &amp;&amp; id !== null &amp;&amp; typeof id !== 'string' &amp;&amp; isUnreadable(id)) {
+                    if (id !== undefined &amp;&amp; id !== null &amp;&amp; !isstr(id) &amp;&amp; isUnreadable(id)) {
                         throw mkReadErr('data')
                     }
                     msgBads[k] = msg
@@ -2502,7 +2513,7 @@ export default WOrmMongodb
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 17 2026 00:59:39 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 17 2026 19:54:18 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

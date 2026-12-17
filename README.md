@@ -248,6 +248,16 @@ test()
 
 ## 破壞性變更
 
+### 建構子不改寫傳入之`opt`、錯誤訊息改用`wsemi`之`getErrorMessage`(空訊息為`unknown error`)、`writeErrors`索引改只認有效整數(需`wsemi`≥1.9.116，不保留舊行為)
+
+| 項目 | 原行為 | 現行為 |
+|---|---|---|
+| 建構`WOrm(opt)`時`opt.url`、`opt.db`、`opt.cl`未給或為假值 | 把預設值(`mongodb://127.0.0.1:27017`、`worm`、`test`)**寫回呼叫端之`opt`**；凍結、封存、不可擴充或屬性唯讀之`opt`於建構時拋`TypeError` | 預設值只存於實例內部，**不寫回`opt`**(建構後`opt.url`等仍為未給)，凍結之`{}`亦可建構，同一個`opt`可建構多個實例；實例所用之位址、資料庫、資料表名稱與預設值不變。`opt`為`null`或原始值者仍拋原生`TypeError`(訊息文字由`Cannot create property …`改為`Reflect.get called on non-object`) |
+| 逐筆失敗之`err`(`save`、`del`、`delGfs`)與`error`事件之訊息參數，其錯誤值之訊息為空(如`new Error('')`、`undefined`、`null`、空字串、`NaN`) | `'Error'`、`'undefined'`、`'null'`、空字串等 | 固定詞彙`unknown error`(`ok: 0`之`err`不再為空字串，與`w-orm-*`系列同詞彙)；其餘情形之訊息文字不變，非空訊息遮罩憑證之行為不變；固定詞彙`unknown error`為本套件自身之詞彙，不經遮罩(密碼恰為`error`、`unknown`者亦原樣，不會變成`unknown ***`) |
+| 外來錯誤值為無原型物件(`Object.create(null)`)或`toString`拋錯之物件 | 取得訊息時拋`TypeError`：逐筆失敗之`err`不得，`error`事件靜默丟失並記`error handler threw` | 一律得非空字串，`error`事件恰發一次 |
+| 外來錯誤值之`message`為非字串(如`{ message: 123 }`)或無`message`之物件(如`{ code: 1 }`) | `'[object Object]'` | 數字轉字串(`'123'`)、物件轉其JSON文字 |
+| `insert`(`returnList: true`)驅動回之`writeErrors`索引為數字字串(`'1'`、`' 1 '`、`'1.0'`、`'01'`) | 被記成不同之鍵而遺漏該筆之標記 | 與數字`1`等價；小數、負數、`Infinity`等無效索引不被記入 |
+
 ### 主鍵(`id`)只認自有可列舉之資料屬性，繼承者視為未帶(第569項，`w-orm-*`系列一致)
 
 列之`id`若為**繼承**(定義於原型鏈上，如`Object.create({ id: 'a9' })`、類別原型上之`get id()`、frozen原型，不論繼承值為字串、數字或物件)或**自有不可列舉**，視為「未帶主鍵」：MongoDB驅動(BSON)只序列化自有可列舉之屬性，但複製後之列仍會經原型讀得繼承之`id`而判為「已帶」，結果是寫入無`id`欄之列，或以繼承值為查詢條件覆寫、新增、刪除庫內同值之列。不設過渡期：
@@ -395,7 +405,7 @@ let wf = WOrm({
 - **對外之錯誤值(各函數之`reject`、`error`事件之訊息引數、`save`/`del`/`delGfs`逐筆結果之`err`)**：舊版只對`new MongoClient(url)`解析連線字串失敗之錯誤做**原地**遮罩；本版起擴及**全部**外來錯誤值(驅動與後端拋出之錯誤、關閉連線之錯誤、使用端輸入之存取器於複製時拋出之值)：含連線憑證者(整串連線字串、帳密段、`帳號:密碼`並列形式、密碼(4字元以上)、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值、`authMechanismProperties`內之秘密屬性值、畸形連線字串之片段，含其百分比解碼、URL編碼等驅動可能回顯之形式，另含驅動回顯之`Unable to parse <主機位址> with URL`中不合主機樣式者)以`***`取代，如`Unable to parse *** with URL`。
   - **含憑證者改為「同類別之副本」，不再原地改寫**：副本與原錯誤同類別(`instanceof`成立、原型與`code`等非憑證欄位保留)但不是同一個物件；不含憑證者仍為驅動原物件(身分不變)。
   - **單獨之帳號不取代**(只遮憑證，與儲存路徑同)：例如查詢參數`proxyUsername`之值被驅動回顯時原樣(修改前會遮罩)；`帳號:密碼`並列形式、`proxyPassword`之值照遮。帳號段含`/`者，驅動回顯之`CORP/帳號`改為`***/***`(`/`兩側之片段各自遮罩；修改前為單一`***`)。
-  - **本套件自身以固定詞彙組成之錯誤不經遮罩**(`invalid id: …`、`invalid data: …`、`invalid find: …`、`invalid opt.<名>: …`)，即使密碼恰為其中之字樣也原樣(遮罩固定字串會讓缺口反推密碼)。
+  - **本套件自身以固定詞彙組成之錯誤不經遮罩**(`invalid id: …`、`invalid data: …`、`invalid find: …`、`invalid opt.<名>: …`，及錯誤值無訊息時補上之`unknown error`)，即使密碼恰為其中之字樣也原樣(遮罩固定字串會讓缺口反推密碼)。
   - 不含憑證之解析失敗(如`Invalid scheme, expected connection string to start with "mongodb://" or "mongodb+srv://"`)訊息與驅動原訊息完全相同。`opt.url`為`String`包裝物件(驅動接受)時同字串處理。
 - 摘要(`safe`)只含`mode`(本套件填入之固定操作別)、`errType`與`errCode`：`errType`為內建錯誤類別名(驅動之`MongoServerError`等類別一律列為`Error`)，`errCode`依wsemi宣告之集合(系統錯誤名、Node與TLS代碼，及MongoDB伺服端錯誤碼與其`codeName`，如`11000`)。
 - 未涵蓋：①驅動執行期的連線錯誤(認證失敗、連不上)由驅動產生，實測其訊息只含位址(`connect ECONNREFUSED 127.0.0.1:27017`)或固定文字(`Authentication failed.`)，不含帳密；若日後含憑證，同樣會被上列規則遮罩；②MongoDB驅動自身的日誌(`MONGODB_LOG_*`環境變數或`mongodbLogPath`選項，預設關閉，開啟後驅動會輸出指令與資料)與`process.emitWarning`(如過時選項警告)不經本套件的出口，也不受`funLog`控制；③短於4字元之密碼於對外錯誤值不取代(取代會把訊息中之同字樣一併吞掉，其本身也無保密價值；診斷輸出之細節不設下限，單獨帳號至少3字元)；其餘已知限制見wsemi之`getDiag`、`getDiagSecrets`、`maskDiagErr`說明。
@@ -544,7 +554,7 @@ error   (mode, data, err)   整批性錯誤於 reject 前；逐筆失敗於該�
 
 mode    函數名稱，如 'insert'、'save'、'del'、'delAll'、'select'、'selectByPk'、'insertGfs' 等
 data    輸入數據，無輸入數據者（如 delAll、select、selectByPk）為 null
-err     錯誤訊息字串
+err     錯誤訊息字串(訊息為空者為'unknown error')
 ```
 
 ```alias

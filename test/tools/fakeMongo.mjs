@@ -82,7 +82,8 @@ function genFakeClient(spec, rec) {
             }
             return this
         }
-        db() {
+        db(name) {
+            rec.dbs.push(name)
             if (typeof spec.db === 'function') {
                 throw spec.db()
             }
@@ -98,21 +99,29 @@ function genFakeClient(spec, rec) {
 }
 
 
-//build, 以假MongoClient建構WOrmMongodb實例(建構時取得MongoClient, 取得後即還原驅動, 不影響他測試)
-//回傳 { w, rec }: rec.urls為建立MongoClient所用之url、rec.closed為close次數、rec.calls為資料表方法呼叫
-function build(spec = {}, opt = {}) {
-    let rec = { urls: [], closed: 0, calls: [] }
+//buildRaw, 以假MongoClient建構WOrmMongodb實例, opt原樣交給建構子(不補預設鍵, 供驗證建構子對呼叫端opt之處理; 建構失敗時原樣往外拋, 驅動仍會還原)
+//建構時取得MongoClient, 取得後即還原驅動, 不影響他測試
+//回傳 { w, rec }: rec.urls為建立MongoClient所用之url、rec.dbs為client.db所收之資料庫名稱、rec.closed為close次數、rec.calls為資料表方法呼叫([資料表名稱, 方法名])
+function buildRaw(spec, opt) {
+    let rec = { urls: [], dbs: [], closed: 0, calls: [] }
     let Fake = genFakeClient(spec, rec)
     let desc = Object.getOwnPropertyDescriptor(mongodb, 'MongoClient')
     Object.defineProperty(mongodb, 'MongoClient', { configurable: true, enumerable: true, get: () => Fake })
     let w
     try {
-        w = WOrm({ url: 'mongodb://127.0.0.1:1', db: 'worm', cl: 'fake', ...opt })
+        w = WOrm(opt)
     }
     finally {
         Object.defineProperty(mongodb, 'MongoClient', desc)
     }
     return { w, rec }
+}
+
+
+//build, 以假MongoClient建構WOrmMongodb實例(opt預設帶url、db、cl, 可由參數覆寫)
+//回傳 { w, rec }, 見buildRaw
+function build(spec = {}, opt = {}) {
+    return buildRaw(spec, { url: 'mongodb://127.0.0.1:1', db: 'worm', cl: 'fake', ...opt })
 }
 
 
@@ -160,4 +169,4 @@ async function run(w, fn) {
 }
 
 
-export { build, ops, specOf, run }
+export { build, buildRaw, ops, specOf, run }

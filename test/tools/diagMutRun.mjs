@@ -59,7 +59,7 @@ add('insertGfs-u8a-raw-error', (s) => once(s, 'throw ownErr(`invalid data[${k}].
 ;['select', 'delAll', '_findGfs', 'delAllGfs'].forEach((f, k) => add(`cvFind-raw-${f}`, (s) => nth(s, 'find = cvFind(find)', 'find = cvOrmFind(find)', k + 1)))
 
 //C. 逐筆err未遮
-add('outMsg-never-mask', (s) => once(s, 'return diag.mask(getErrMsg(err))', 'return getErrMsg(err)'))
+add('outMsg-never-mask', (s) => once(s, 'return diag.mask(msg)', 'return msg'))
 ;['save', 'del', 'delGfs'].forEach((f, k) => add(`item-err-raw-${f}`, (s) => nth(s, 'err: outMsg(err)', 'err: getErrMsg(err)', k + 1)))
 
 //D. 關閉連線與複製輸入之站點

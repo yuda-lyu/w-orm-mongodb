@@ -2,7 +2,7 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見 `sgud/exp/experience.md`)。藍圖(規則)見 `sgud/rule/rulebook.md`(R-DIAG-01 之細節見 `sgud/rule/rulebook_diag.md`)。
 
-- 套件版本:`package.json` 1.2.42(2026-11-20 第 569 項 omg569 未改 `version`;發布由使用者/主控負責)。相依:`wsemi` ^1.9.70(診斷輸出與遮罩、字串良構檢核、`chkReadable` 可讀性探針之共用模組;2026-11-20 起新引用 `wsemi/src/chkReadable.mjs`、`wsemi/src/isobj.mjs`)、`mongodb` ^7.9.1(非自有套件;2026-11-27 第 679 項由 7.9.0 升 7.9.1,見下〈驅動 7.9.1 調適〉)。
+- 套件版本:`package.json` 1.2.80(2026-12-17 mg1207 未改 `version`;發布由使用者/主控負責)。相依:`wsemi` ^1.9.116(診斷輸出與遮罩、字串良構檢核、`chkReadable` 可讀性探針之共用模組;2026-12-17 起另引用 `isstr`、`iseint`、`getErrorMessage`,見下〈R-OPTPURE-01 等四條〉)、`mongodb` ^7.10.0(非自有套件;2026-11-27 第 679 項由 7.9.0 升 7.9.1,見下〈驅動 7.9.1 調適〉;其後由主控升 7.10.0)。
 - 本檔於 2026-10-28(mongo-run01)首次建立;更早之功能現況請以 `sgud/rule/rulebook.md` 之 R-FIND-01、R-ORMSTR-01 與〈破壞性變更紀錄〉為準。
 
 ## 功能現況
@@ -17,6 +17,13 @@
 | **主鍵「未帶」與「給了而不合格」之分界(2026-11-19 omg492i;wsemi 1.9.69 連動修正)**:只有 `undefined`、`null`、`''` 視為未帶(`autoGenPk` 開自動產生/關整批 reject);給了而非字串(數字、布林、物件、陣列、包裝物件、`Symbol`、`BigInt`、`Proxy` 等)一律 `invalid id: not a string`,不補值、不隨 `autoGenPk` 改變 | R-PKGIVEN-01 | `api-pk-given`(247 案;oro557d3 將 `selectByPk`/`selectByPkGfs` 之不可讀 `pk` 兩案由「回 `null`」改為 reject,各拆為 2 入口)、`api-wellformed`(〈String 包裝物件之 id 應 reject〉) | 完成(見下) |
 | **讀取即拋錯(不可讀)之輸入依原失敗通道拒絕,改用 wsemi `chkReadable`(2026-11-20 oro557d、oro557d3,第 557 項)**:6 個收資料容器之入口之 `data`、`insert`/`save` 之 `option` 與 `option.returnList`/`option.autoInsert`、`insertGfs` 之 `u8a`、`selectByPk`/`selectByPkGfs` 之 `pk`、建構 `opt`/`opt.autoGenPk`/`opt.url`/`opt.db`/`opt.cl` 為不可讀者,整批 reject(`error` 事件恰一次)或建構同步 throw,固定詞彙 `invalid <名稱>: must be a readable value`;容器可讀而成員為拋錯之存取器者亦轉固定詞彙(讀取處見帳本);可讀而型別不符者不變(`pk` 為 `5`、包裝物件等仍回 `null`) | R-READABLE-01 | `api-readable`(825 案;含 S9 之 A1~A6 逐代號)、`api-pk-given`(247 案)、`unit-diagwire`(100 案,含 wsemi 1.9.116 語料 wire 案 R28;`new Error(` 計數 3) | 完成(見下;2026-11-20 oro557d4 起複製階段之巢狀不可讀值亦轉固定詞彙,A3、A4) |
 | **主鍵只認自有可列舉之資料屬性(2026-11-20 omg569,第 569 項全族)**:列之 `id` 為繼承(原型鏈上,不論值之型別)或自有不可列舉者視為未帶:`insert`/`insertBulk`/`save` 於 `autoGenPk` 開補新 `id`(`Object.defineProperty` 設為自有可列舉資料屬性)、關整批 reject `invalid data[<k>].id, autoGenPk is false`;`del`/`delGfs` 該筆 `ok:0` `invalid id: not a string`,不刪除庫內同值之列/檔案;`insertGfs` 修前即合規 | R-PKOWN-01 | `api-pk-own`(408 案) | 完成(見下) |
+| **建構子不改寫呼叫端之 `opt`、字串判定用 `isstr`、錯誤訊息用 `getErrorMessage`(空訊息補 `unknown error`)、`writeErrors` 索引用 `iseint`(2026-12-17,mg1207;全庫審計 MG1、MG3、MG4、MG5)**:`url`/`db`/`cl` 之預設值只存區域變數、不寫回 `opt`(凍結之 `{}` 可建構);`typeof … 'string'` 3 處改 `isstr`(語意逐值相同);`getErrMsg` 包 wsemi `getErrorMessage`(永不拋錯);`insert` 之 `writeErrors` 索引改 `iseint(k, { use: 'index' })` 並以轉換值記錄 | R-OPTPURE-01、R-ISSTR-01、R-ERRMSG-01、R-INSERTIDX-01 | `unit-ctoropt`(68 案)、`unit-faultvalue`(94 案)(皆不起容器;偽驅動 `test/tools/fakeMongo.mjs` 新增 `buildRaw`) | 完成(見下) |
+
+### R-OPTPURE-01 等四條(2026-12-17,mg1207)
+
+- 實作(`src/WOrmMongodb.mjs`):①建構段 `let url = readKey('url') || 'mongodb://127.0.0.1:27017'`(`db`、`cl` 同),其後讀區域變數,不再 `opt.url = …`;`readKey` 改 `Reflect.get(opt, key)` 以保留 `opt` 為 `null`/原始值時之原生 `TypeError`(訊息文字改);②建構與 `insertGfs`/`delGfs` 之 `id` 探針共 3 處改 `isstr`;③`getErrMsg(err)` = `getErrorMessage(err)`,回 `''` 時回 `msgUnknown`(`'unknown error'`;函式名保留,為原始碼掃描與變異工具之錨);逐筆 `err` 之 `outMsg(err)` 對空訊息直接回 `msgUnknown`、非空才 `diag.mask`(固定詞彙不經遮罩,外審 mg1207 第 1 則所修,`diagMutRun` 之 `outMsg-never-mask` 錨改為 `return diag.mask(msg)`);④`insert` 之 `kpSkip[Number(k)] = true`,條件 `iseint(k, { use: 'index' })`(原 `isnum(k)`,`import` 已移除)。另更正 `insertGfs` 內 `u8aOks` 處已過時之註解(wsemi 1.9.79 起以內部槽判定、不讀 `Symbol.toStringTag`;見下〈最近一次驗證〉之待辦,已結案)。
+- 不相容變更(README〈破壞性變更〉、JSDoc、帳本〈破壞性變更紀錄〉第 7 項已同步;`version` 未改):建構後 `opt.url/db/cl` 不再被填入預設值;空訊息之 `err` 一律 `unknown error`;無原型物件等外來值不再使取得訊息拋錯;數字字串索引之 `writeErrors` 與數字等價。細節見帳本。
+- 已知缺口/待辦:無;「小數、負數索引不可由輸出觀察」與「`isstr` 無修前紅」見帳本已知限制 1、2。
 
 ### 驅動 7.9.1 調適(2026-11-27,第 679 項,R-DIAG-01)
 
@@ -66,8 +73,10 @@
 
 ## 最近一次驗證
 
+- 2026-12-17 mg1207(MG1、MG3、MG4、MG5,未發布;`version`、`package.json`、`package-lock.json` 本輪未由本任務改動):全套 `npm test`(`quiet-run --lock`,終版程式)**6211 passing / 0 failing / 0 pending**(16m50s,exit 0;較 2026-11-27 之 6046 增 165 案:新增之 `unit-ctoropt` 68 + `unit-faultvalue` 94 = 162,其餘 3 案之來源〔2026-11-27 之後他檔之增減〕未逐一核對)。修前(`git show HEAD:src/WOrmMongodb.mjs` 複本 + 新測試檔)`unit-ctoropt` 68 案 22 紅/46 綠、`unit-faultvalue` 94 案 56 紅/38 綠,合計 162 案 78 紅/84 綠,修後全綠;5 個單元檔 1208 綠。mutcheck(終版 `src`)`killed 67/73 survived 0 timeout 6`,逾時 6 以 `--bail` 重跑 6/6 被殺,合計 73/73 被殺、0 存活;eslint 對 `src/WOrmMongodb.mjs`、兩個新測試檔 0 錯誤;`private-guard` CLEAN。外審 1 家(`oc-deepseek`,Console 免費檔)3 則皆屬實並已處理(固定詞彙不經遮罩、案數、註解筆誤)。證據在主控任務 `20261217175147` 之 `agent-out/mg1207-修正報告.md`。
+
 - 2026-11-26 omg492k(wsemi 1.9.79 型別判斷改內部槽判定之下游連動,排程第 492 項批 10;未發布,`src`/`package.json`/`version` 未改):`api-readable` S5 〈標籤僅讀一次〉案於 wsemi 1.9.79 讀 0 次而紅(全庫連動跟跑 5592 綠/1 紅),改寫為 2 案(覆寫標籤之真 `Uint8Array` 標籤存取器讀 0 次、照常寫入、取回位元組相同)並於 S4 加偽造標籤之一般物件被拒 1 案;全套 `npm test`(`quiet-run --lock`)**5595 passing / 0 failing / 0 pending**(11m05s,exit 0);eslint 對 `src/WOrmMongodb.mjs`、`test/api-readable.test.mjs` 0 錯誤;`private-guard` CLEAN。鑑別力(鏡像根植入,不動 `src`):把 wsemi `isu8arr` 退回讀標籤,新案 3 案全紅(讀 1 次/拒收覆寫標籤之真 `Uint8Array`/收下偽造標籤之物件)、舊案綠(讀 1 次)、疊「逐筆檢核重判」則舊案紅(讀 2 次);「重判」變異搭 1.9.79 對 4 檔 3638 案全綠(等價變異,原意②不可觀察);「判定恆 `true`」變異 S4 14 案紅。證據在主控任務 `20261116102625` 之 `agent-out/omg492k-修正報告.md`。
-- 已知缺口/待辦(待主控裁示):`src/WOrmMongodb.mjs` `insertGfs` 內一則註解(`u8aOks` 處)仍寫「u8a之標籤僅讀一次, 同修改前」,wsemi 1.9.79 起已不成立(程式行為無誤、`u8aOks` 沿用判定結果屬無觀察差異之寫法);本輪不得改 `src`,待下一次改 `src` 時更正註解。
+- 已知缺口/待辦(待主控裁示):`src/WOrmMongodb.mjs` `insertGfs` 內一則註解(`u8aOks` 處)仍寫「u8a之標籤僅讀一次, 同修改前」,wsemi 1.9.79 起已不成立(程式行為無誤、`u8aOks` 沿用判定結果屬無觀察差異之寫法);本輪不得改 `src`,待下一次改 `src` 時更正註解(**2026-12-17 mg1207 已更正**)。
 
 - 2026-11-20 第 569 項 omg569(主鍵只認自有可列舉之資料屬性,未發布;`version` 未改):全套 `npm test`(`quiet-run --lock`)**5593 passing / 0 failing / 0 pending**(13m,exit 0;較 oro557d4 之 5185 增 408 案,皆為 `api-pk-own`)。`api-pk-own`(408 案,單檔約 2 分鐘)修前(`git archive HEAD src`)142 紅/266 綠、修後 408 綠;探針 288 格(入口 6 × 形狀 12 × seed 2 × `autoGenPk` 2)修前/修後 120 格不同、168 格相同;變異 22 項(含 M18 雙重)中 20 項轉紅、2 項等價存活(`insertGfs` 兩道防線之一單獨移除);eslint 對 `src/WOrmMongodb.mjs`、`test/api-pk-own.test.mjs` 0 錯誤;`audit-own-pkg` 必修 0、待判讀 0;sonnet 唯讀複審 1 項採納(`setPk` 不查描述子)、測試補強 3 處、規則外既有缺陷 1 項(帳本 R-PKOWN-01 已知限制 4,待主控裁示)(主控任務 `20261120123046` 之 `agent-out/omg569-修正報告.md`、`omg569-evidence/`)。
 

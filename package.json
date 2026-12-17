@@ -1,6 +1,6 @@
 {
   "name": "w-orm-mongodb",
-  "version": "1.2.80",
+  "version": "1.2.81",
   "description": "以MongoDB為後端之w-orm系列資料庫操作套件",
   "main": "dist/w-orm-mongodb.umd.js",
   "dependencies": {
@@ -8,7 +8,7 @@
     "wsemi": "^1.9.116"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.40"
+    "w-package-tools": "^1.1.41"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
