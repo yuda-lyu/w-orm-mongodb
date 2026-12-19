@@ -1,11 +1,11 @@
 {
   "name": "w-orm-mongodb",
-  "version": "1.2.82",
+  "version": "1.2.83",
   "description": "以MongoDB為後端之w-orm系列資料庫操作套件",
   "main": "dist/w-orm-mongodb.umd.js",
   "dependencies": {
     "mongodb": "^7.10.0",
-    "wsemi": "^1.9.117"
+    "wsemi": "^1.9.118"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.41"
