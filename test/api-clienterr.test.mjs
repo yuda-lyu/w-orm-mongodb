@@ -121,7 +121,7 @@ let mkMutant = (name, from, to) => {
 describe('api-clienterr', function() {
 
     before(async function() {
-        this.timeout(300000)
+        this.timeout(900000) //須大於startContainer(約360秒)與startContainerRs(約600秒)之等待上限
 
         //容器, standalone(帶認證)與replica set(交易路徑)並行啟動
         let [p1, p2] = await Promise.all([startContainer(ctName), startContainerRs(ctNameRs)])

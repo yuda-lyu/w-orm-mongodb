@@ -95,7 +95,7 @@ let throwing = (url) => () => {
 describe('diaglog', function() {
 
     before(async function() {
-        this.timeout(180000)
+        this.timeout(600000) //須大於startContainer之等待上限(約360秒)
         ctPort = await startContainer(ctName)
     })
 

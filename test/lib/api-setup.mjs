@@ -138,16 +138,28 @@ let runContainer = async (ctName, genArgs) => {
     return ctPort
 }
 
-//waitReady, 輪詢至就緒, 首次需拉取映像故給予較長時間
-let waitReady = async (fnProbe, port, msgErr) => {
+//isGone, 容器是否已結束; 帶--rm者結束即移除而查無此容器, 其餘查詢錯誤(如docker一時無回應)不視為已結束
+let isGone = async (ctName) => {
+    return docker(['inspect', '-f', '{{.State.Running}}', ctName])
+        .then((r) => r.stdout.trim() === 'false')
+        .catch((err) => `${err.stderr || ''}`.toLowerCase().indexOf('no such') >= 0)
+}
+
+//waitReady, 輪詢至就緒, 首次需拉取映像故給予較長時間; 每次試連最多2秒, 加上間隔共約360秒, 呼叫端之before須另給更長之時限
+//容器已結束者不再等待, 直接報出
+let waitReady = async (fnProbe, port, ctName, msgErr) => {
+    let t0 = Date.now()
     for (let i = 0; i < 90; i++) {
         let ok = await fnProbe(port)
         if (ok) {
             return
         }
+        if (i % 5 === 4 && await isGone(ctName)) {
+            throw new Error(`${msgErr}: 容器[${ctName}]於${Math.round((Date.now() - t0) / 1000)}秒內已結束`)
+        }
         await delay(2000)
     }
-    throw new Error(msgErr)
+    throw new Error(`${msgErr}: 等待${Math.round((Date.now() - t0) / 1000)}秒`)
 }
 
 //startContainer, 創建standalone容器並等待服務就緒, 回傳容器對外埠
@@ -160,7 +172,7 @@ let startContainer = async (ctName) => {
     })
 
     //waitReady
-    await waitReady(probeReady, ctPort, 'mongodb容器啟動逾時')
+    await waitReady(probeReady, ctPort, ctName, 'mongodb容器啟動逾時')
 
     return ctPort
 }
@@ -202,7 +214,7 @@ let startContainerRs = async (ctName) => {
         })
 
     //waitReady, 等待本節點成為PRIMARY
-    await waitReady(probeReadyRs, ctPort, 'mongodb replica set選舉逾時')
+    await waitReady(probeReadyRs, ctPort, ctName, 'mongodb replica set選舉逾時')
 
     return ctPort
 }

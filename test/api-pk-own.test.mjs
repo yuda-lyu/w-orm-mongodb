@@ -255,6 +255,7 @@ describe('pk own', function() {
 
 
     before(async function() {
+        this.timeout(600000) //須大於startContainer之等待上限(waitReady約360秒), 否則整機忙碌時先由mocha中止, 看不出原因亦留下容器
         ctPort = await startContainer(ctName)
         rawClient = new mongodb.MongoClient(genUrl(ctPort))
         await rawClient.connect()
