@@ -649,7 +649,7 @@ describe('pk own', function() {
             })
         }
 
-        it('insert: a null row after a valid row keeps the native read error, nothing written (value is read before any descriptor lookup)', async function() {
+        it('insert: a null row after a valid row is refused as not an object (R-ROWOBJ-01), nothing written', async function() {
             let cl = genCl()
             let wo = WOrm(genOpt(cl))
             let rej = null
@@ -659,12 +659,12 @@ describe('pk own', function() {
             catch (err) {
                 rej = err
             }
-            assert.ok(rej !== null && /Cannot read properties of null \(reading 'id'\)/.test(msgOf(rej)), rej === null ? 'resolved' : msgOf(rej))
+            assert.strictEqual(rej === null ? 'resolved' : msgOf(rej), 'invalid data: not an object at [data[1]]')
             assert.deepStrictEqual(await snapDocs(cl), [])
             await dropCl(cl)
         })
 
-        it('insert: a number row keeps the native assignment error (non-object rows still use assignment)', async function() {
+        it('insert: a number row is refused as not an object (R-ROWOBJ-01)', async function() {
             let cl = genCl()
             let wo = WOrm(genOpt(cl))
             let rej = null
@@ -674,7 +674,7 @@ describe('pk own', function() {
             catch (err) {
                 rej = err
             }
-            assert.ok(rej !== null && /Cannot create property 'id' on number '5'/.test(msgOf(rej)), rej === null ? 'resolved' : msgOf(rej))
+            assert.strictEqual(rej === null ? 'resolved' : msgOf(rej), 'invalid data: not an object at [data[0]]')
             await dropCl(cl)
         })
 

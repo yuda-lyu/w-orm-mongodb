@@ -8,6 +8,7 @@ import WOrm from '../../src/WOrmMongodb.mjs'
 //  connect   client.connect() reject
 //  db        client.db(name)同步throw
 //  close     client.close() reject
+//  hello     admin().command({ hello: 1 })之回覆物件(不是失敗之接縫), 未給者為standalone之{ ok: 1 }; 給{ setName }者判為replica set
 //  col       物件, 鍵為資料表方法名(find、findOne、insertMany、createIndex、updateOne、deleteOne、deleteMany)或'*'(全部方法), 值為函數, 該方法reject其回傳值
 //BSON與GridFS仍用真實之驅動類別(GridFSBucket以假資料庫建構), 故本檔不改動驅動之行為, 只代替網路往返
 
@@ -47,7 +48,7 @@ function genFakeCol(spec, rec, name) {
         col[m] = async (...a) => {
             rec.calls.push([name, m])
             if (fn !== null) {
-                throw fn()
+                throw fn(...a)
             }
             return OK[m](...a)
         }
@@ -60,8 +61,11 @@ function genFakeDb(spec, rec) {
     return {
         collection: (name) => genFakeCol(spec, rec, name),
         admin: () => ({
-            command: async () => {
-                throw new Error('fakeMongo: admin().command not supported')
+            command: async (c) => {
+                if (!c || c.hello !== 1) {
+                    throw new Error('fakeMongo: admin().command supports hello only')
+                }
+                return typeof spec.hello === 'function' ? spec.hello() : { ok: 1 }
             },
         }),
     }
@@ -70,18 +74,21 @@ function genFakeDb(spec, rec) {
 
 function genFakeClient(spec, rec) {
     return class FakeClient {
-        constructor(url) {
+        constructor(url, options) {
             if (typeof spec.ctor === 'function') {
                 throw spec.ctor()
             }
             rec.urls.push(url)
+            rec.options.push(options)
         }
+
         async connect() {
             if (typeof spec.connect === 'function') {
                 throw spec.connect()
             }
             return this
         }
+
         db(name) {
             rec.dbs.push(name)
             if (typeof spec.db === 'function') {
@@ -89,6 +96,7 @@ function genFakeClient(spec, rec) {
             }
             return genFakeDb(spec, rec)
         }
+
         async close() {
             rec.closed++
             if (typeof spec.close === 'function') {
@@ -101,9 +109,9 @@ function genFakeClient(spec, rec) {
 
 //buildRaw, 以假MongoClient建構WOrmMongodb實例, opt原樣交給建構子(不補預設鍵, 供驗證建構子對呼叫端opt之處理; 建構失敗時原樣往外拋, 驅動仍會還原)
 //建構時取得MongoClient, 取得後即還原驅動, 不影響他測試
-//回傳 { w, rec }: rec.urls為建立MongoClient所用之url、rec.dbs為client.db所收之資料庫名稱、rec.closed為close次數、rec.calls為資料表方法呼叫([資料表名稱, 方法名])
+//回傳 { w, rec }: rec.urls為建立MongoClient所用之url、rec.options為其第二參數(驅動選項)、rec.dbs為client.db所收之資料庫名稱、rec.closed為close次數、rec.calls為資料表方法呼叫([資料表名稱, 方法名])
 function buildRaw(spec, opt) {
-    let rec = { urls: [], dbs: [], closed: 0, calls: [] }
+    let rec = { urls: [], options: [], dbs: [], closed: 0, calls: [] }
     let Fake = genFakeClient(spec, rec)
     let desc = Object.getOwnPropertyDescriptor(mongodb, 'MongoClient')
     Object.defineProperty(mongodb, 'MongoClient', { configurable: true, enumerable: true, get: () => Fake })

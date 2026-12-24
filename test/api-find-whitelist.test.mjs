@@ -6,7 +6,7 @@ import cvOrmFindCases from 'wsemi/src/_cvOrmFindCases.mjs'
 import { delay, genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
 
 
-//條件(find)白名單之接線測試, 規則見CLAUDE_rulebook.md R-FIND-01
+//條件(find)白名單之接線測試, 規則見sgud/rule/rulebook.md R-FIND-01
 //契約案例表(wsemi/src/_cvOrmFindCases.mjs)逐案對公開select與delAll執行, 種子與快照一律由驅動直接操作, 不經受測套件
 
 

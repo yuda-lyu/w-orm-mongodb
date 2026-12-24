@@ -811,3 +811,42 @@ describe('gfs change event', function() {
     })
 
 })
+
+
+describe('insertGfs is all or nothing', function() {
+
+    //令filename為bad者之files文件被伺服器以驗證條件拒絕(chunks已先寫入)
+    let mk = async (cl) => {
+        let client = new mongodb.MongoClient(genUrl(ctPort))
+        try {
+            await client.db(ctDb).createCollection(`${cl}.files`, { validator: { filename: { $ne: 'bad' } } })
+        }
+        finally {
+            await client.close()
+        }
+        let wo = WOrm(genOpt(cl))
+        let evs = []
+        wo.on('error', (mode, data, err) => evs.push([mode, err]))
+        return { wo, evs }
+    }
+
+    it('red: the second of three files is refused by the server: rejects with code 121, no file and no chunk is left', async function() {
+        this.timeout(60000)
+        let { wo, evs } = await mk('gfsAtomic1')
+        let err = await wo.insertGfs([{ id: 'a', u8a: genU8a(100, 1) }, { id: 'bad', u8a: genU8a(100, 2) }, { id: 'c', u8a: genU8a(100, 3) }]).then(() => null, (e) => e)
+        assert.strictEqual(err && err.code, 121)
+        assert.deepStrictEqual(evs, [['insertGfs', 'Document failed validation']])
+        assert.deepStrictEqual(await countDocs('gfsAtomic1'), { files: 0, chunks: 0 })
+    })
+
+    it('red: a later file of several chunks is refused: the file that existed before remains with its chunks, nothing else is left', async function() {
+        this.timeout(60000)
+        let { wo } = await mk('gfsAtomic2')
+        await wo.insertGfs({ id: 'old', u8a: genU8a(100, 1) })
+        let err = await wo.insertGfs([{ id: 'old', u8a: genU8a(50, 9) }, { id: 'b', u8a: genU8a(50, 2) }, { id: 'bad', u8a: genU8a(12 * 1024 * 1024, 3) }]).then(() => null, (e) => e)
+        assert.strictEqual(err && err.code, 121)
+        assert.deepStrictEqual(await countDocs('gfsAtomic2'), { files: 1, chunks: 1 })
+        assert.strictEqual(genHash((await wo.selectByPkGfs('old')).u8a), genHash(genU8a(100, 1)))
+    })
+
+})

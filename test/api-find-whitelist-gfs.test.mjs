@@ -6,7 +6,7 @@ import cvOrmFindCases from 'wsemi/src/_cvOrmFindCases.mjs'
 import { delay, genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
 
 
-//GridFS之條件(find)白名單接線測試, 規則見CLAUDE_rulebook.md R-FIND-01
+//GridFS之條件(find)白名單接線測試, 規則見sgud/rule/rulebook.md R-FIND-01
 //delAllGfs與_findGfs(含delGfs逐筆之{filename:id})適用同一白名單, 檔案清單一律由驅動直接查詢, 不經受測套件
 
 

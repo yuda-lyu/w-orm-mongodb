@@ -22,7 +22,7 @@ An operator for mongodb in nodejs.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WOrmMongodb | [opt], [opt.url], [opt.db], [opt.cl], [opt.autoGenPk], [opt.logDetail], [opt.funLog] | 操作資料庫(MongoDB) |
+| WOrmMongodb | [opt], [opt.url], [opt.db], [opt.cl], [opt.autoGenPk], [opt.connectTimeoutMs], [opt.queryTimeoutMs], [opt.logDetail], [opt.funLog] | 操作資料庫(MongoDB) |
 
 <!-- wpt:api:end -->
 
@@ -248,6 +248,29 @@ test()
 
 ## 破壞性變更
 
+### `insert`、`insertGfs`改為全有全無、只收一般物件、拒收三種頂層鍵名、操作皆有時限、關閉連線失敗不改變結果(晚於1.2.87)
+
+目標為：收到`reject`時庫內沒有本批資料，收到成功時被略過者只有主鍵已存在者，伺服器不回應時操作必在時限(含驅動建立新連線之時限，見〈時限〉)內落定。不保留舊行為，亦不提供相容選項：
+
+| 項目 | 原行為(Before) | 現行為(Now) | 呼叫端須做之事(What to do) |
+|---|---|---|---|
+| `insert`遇主鍵以外之唯一欄位衝突(如`email`另有唯一索引) | 視同主鍵已存在：回`nInserted: 0`、`ok: 1`，不發`error`事件 | 整批`reject`，`code`為`11000` | 原以`nInserted: 0`判斷此種衝突者，改接`catch` |
+| `insert`多筆而其中一筆失敗(唯一欄位衝突、驗證失敗、斷線等) | 其餘各筆已寫入；`reject`之訊息可能是主鍵重複而非真正原因 | 本批皆不寫入；`reject`之訊息與`code`為真正失敗者 | 依賴部分寫入者改為逐筆呼叫。standalone之限制見〈限制〉 |
+| replica set、分片叢集上2筆以上之`insert`，連線字串帶`w=0` | 寫入並回`nInserted: 0` | 整批`reject`且不寫入(交易不支援`w=0`) | 改用預設之寫入確認，或逐筆呼叫 |
+| replica set、分片叢集上2筆以上之`insert` | 不使用交易，不受交易時限限制 | 以交易寫入，受伺服器之交易時限限制(預設60秒)，超過者整批`reject`且不寫入 | 大量數據分批呼叫 |
+| `insert`之`option.returnList`為`true`，連線字串帶`w=0` | 各筆`nInserted`恆為`1`，已存在者亦然 | 恆為`0`，與預設模式之合計一致 | 需要逐筆結果者不可使用`w=0` |
+| `insert`、`insertBulk`、`save`之某筆不是一般物件(見〈資料之列〉) | `Map`存入其項目，帶`toBSON`者存入其回傳值，皆未經檢核；帶`Symbol.toStringTag`之類別實例照存；`null`、數字、字串整批以原生錯誤`reject`；陣列、`Date`於`save`存成無意義之列 | `insert`、`insertBulk`整批`reject`且不連線，`save`該筆`ok: 0`，訊息為`invalid data: not an object at [data[<k>]]` | 寫入前轉為一般物件，如`Object.fromEntries(map)`、`{ ...v }` |
+| `insert`、`insertBulk`、`save`之資料頂層鍵為`_id`(含繼承、不可列舉者)、含`.`、以`$`開頭 | 接受：自備之`_id`於`insertBulk`失敗時會使庫內既有之列被刪除；`save`把含`.`之鍵當成巢狀路徑而改寫他欄，`insert`則存成同名之欄 | `insert`、`insertBulk`整批`reject`且不連線，`save`該筆`ok: 0`(訊息見〈資料之鍵名〉) | 寫入前去除`_id`；更新巢狀欄位者改給整個物件 |
+| 單一指令之時限 | 不限時，伺服器不回應時操作永不落定 | 預設5分鐘(`opt.queryTimeoutMs`)，逾時者`reject`，`code`為`'TIMEOUT'`；補償或清除亦失敗者在`err.cause.code` | 長時間之刪除或建索引調大`queryTimeoutMs`；寫入逾時者結果不明，先查再決定是否重試(見〈時限〉) |
+| 操作已有結果而關閉連線失敗 | 一律`reject`為關閉之錯誤，已成功者亦然，且不發`error`事件 | 不影響結果：成功者照常`resolve`並發`change`，失敗者以原錯誤`reject`並發`error` | 需要得知關閉失敗者用`opt.funLog`(標籤`client end failed`) |
+| `insertGfs`多檔而其中一檔失敗 | 先前之檔留存，失敗之檔遺留讀不到之`chunks` | 本批之檔案與`chunks`皆清除後`reject` | 依賴部分寫入者改為逐檔呼叫 |
+| `delGfs`、`delAllGfs`執行中檔案被他方先刪除 | `delGfs`該筆`ok: 0`；`delAllGfs`整批`reject`而其餘檔案未刪 | 視為未命中，屬正常結果；計數改為實際刪除數，故連線字串帶`w=0`者恆為`0`(原為命中數) | 判斷是否刪除看`nDeleted`；需要計數者不可使用`w=0` |
+| `save`之`option.autoInsert`為可讀而非布林值(`null`、`0`、`''`、`'false'`、`1`、`{}`、`Boolean`包裝物件) | 不新增而回`ok: 1` | 視為未給，用預設`true`而新增 | 不要新增者明確給`false` |
+| 各入口之`data`為長度1之陣列，其`[0]`之值可讀而讀取屬性描述子即拋錯(特製之`Proxy`) | 視為不可讀，整批`reject` | 依其值照常處理(`[0]`為空者即無數據) | 無 |
+| `change`事件之`res` | 與回傳值為同一物件，訂閱函數改寫之即改到回傳值 | 複本 | 不得以改寫`res`影響回傳值 |
+
+補償或清除本身失敗時，`reject`之訊息由刪除之錯誤改為固定詞彙`can not undo partial insert, some data may remain`，原錯誤置於`cause`(連線憑證已遮罩，但可能含資料值，不得原樣回給遠端)。
+
 ### 建構子不改寫傳入之`opt`、錯誤訊息改用`wsemi`之`getErrorMessage`(空訊息為`unknown error`)、`writeErrors`索引改只認有效整數(需`wsemi`≥1.9.116，不保留舊行為)
 
 | 項目 | 原行為 | 現行為 |
@@ -286,7 +309,7 @@ test()
 | `data`為可讀而型別不符(`5`、字串、`null`、`undefined`、`{}`、`[]`、`Map`等) | 視為「無數據」，resolve正常結果 | 不變 |
 | `insert`之`option`、`save`之`option`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯) | `reject`原生錯誤(如`Cannot perform 'get' on a proxy that has been revoked`)，不發`error`事件 | 整批`reject`：`invalid option: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
 | `insert`之`option.returnList`、`save`之`option.autoInsert`為讀取即拋錯者(含拋錯之存取器) | `returnList`被當成非布林而取預設`false`；`autoInsert`原值交給驅動(靜默不插入)；存取器拋錯者`reject`原生錯誤 | 整批`reject`：`invalid option.returnList: must be a readable value`、`invalid option.autoInsert: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
-| `option.returnList`可讀而非布林值(含`Boolean`包裝物件) | 取預設`false` | 不變(`save`之`option.autoInsert`可讀而非布林值之處理亦不變) |
+| `option.returnList`可讀而非布林值(含`Boolean`包裝物件) | 取預設`false` | 不變(`save`之`option.autoInsert`可讀而非布林值者，其後之版本改為取預設`true`，見本章第一節) |
 | `insertGfs`之`u8a`為讀取即拋錯者(值為已撤銷之`Proxy`等) | `invalid data[<k>].u8a` | `invalid data[<k>].u8a: must be a readable value`；`error`事件之數據參數為`null`(可讀而非`Uint8Array`者仍為`invalid data[<k>].u8a`，數據參數不變) |
 | 建構`opt`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯)或其`url`、`db`、`cl`、`autoGenPk`鍵為拋錯之存取器 | 同步`throw`原生錯誤或原例外 | 同步`throw`：`invalid opt: must be a readable value`、`invalid opt.<鍵>: must be a readable value` |
 | 建構`opt.autoGenPk`為讀取即拋錯之值(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 非布林值而取預設`true` | 同步`throw`：`invalid opt.autoGenPk: must be a readable value`(可讀而非布林值仍取預設`true`) |
@@ -297,7 +320,7 @@ test()
 | 容器可讀而其成員為拋錯之存取器：建構`opt`之`url`、`db`、`cl`、`autoGenPk`，`option.returnList`、`option.autoInsert`，長度為1之陣列`data`而`[0]`為存取器 | 同步`throw`或`reject`存取器所拋之原例外(其文字由呼叫端之物件決定，可能含機敏字串) | 於讀取處捕捉並轉為同列之固定詞彙(`invalid opt.<鍵>: …`、`invalid option.<鍵>: …`、`invalid data: …`)，不含存取器所拋之原例外文字，依該入口之原失敗通道拒絕 |
 | `select`、`delAll`、`delAllGfs`之`find`為讀取即拋錯之物件 | `reject`：`invalid find: an exception was thrown while reading the condition at [find]` | 不變(條件(find)白名單) |
 
-判定方式：wsemi之`chkReadable`僅於判斷函數(`iseobj`、`isearr`等)回`false`之分支內才探針，有效輸入不經探針、不多讀；讀取範圍與判斷函數逐項同源(自有鍵只對標籤為`[object Object]`者讀，故`Buffer`、型別陣列、`Map`、`String`包裝物件等視為「可讀而型別不符」，不展開其索引鍵)。`chkReadable`不呼叫存取器，陣列`[0]`為拋錯之存取器者由套件於分支內自讀。`opt.logDetail`、`opt.funLog`之讀取由wsemi之`getDiag`擁有(不可讀者視為未給)，不在本變更範圍。
+判定方式：wsemi之`chkReadable`僅於判斷函數(`iseobj`、`isearr`等)回`false`之分支內才探針，有效輸入不經探針、不多讀；讀取範圍與判斷函數逐項同源(自有鍵只對標籤為`[object Object]`者讀，故`Buffer`、型別陣列、`Map`、`String`包裝物件等視為「可讀而型別不符」，不展開其索引鍵)。陣列長度為1者，`chkReadable`直接讀取`[0]`(同`isearr`，存取器會被呼叫一次)，讀取拋錯者即為不可讀。`opt.logDetail`、`opt.funLog`之讀取由wsemi之`getDiag`擁有(不可讀者視為未給)，不在本變更範圍。
 
 **資料內部之巢狀不可讀值(複製階段)**：資料元素或巢狀值不可讀(如`data = [已撤銷之Proxy]`、長度大於1之陣列其後之元素為拋錯之存取器、`id`為`Proxy`或拋錯之存取器、其他欄位或`u8a`欄為拋錯之存取器、陷阱拋錯之物件)，於資料複製處(`insert`、`insertBulk`、`save`、`del`為深拷貝；`insertGfs`為陣列元素之讀取與展開；`delGfs`為陣列元素與其`id`之讀取)拋錯者，與頂層不可讀走同一通道：
 
@@ -366,11 +389,11 @@ MongoDB的BSON會把孤立代理字元(UTF-16代理對被拆開後只剩一半�
 
 ### 診斷輸出與對外錯誤值之遮罩(`opt.logDetail`、`opt.funLog`，`w-orm-*`系列一致)
 
-本套件自行輸出的只有一種情形：`change`或`error`事件的訂閱函數拋錯(該錯誤不影響操作結果，故僅被吞下並輸出)。所有輸出皆經**單一出口**：[wsemi](https://github.com/yuda-lyu/wsemi)之`getDiag`(遮罩、摘要、輸出規則皆由wsemi之共用模組`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`擁有，各函數之用法與已知限制見其說明；本套件只宣告秘密來源、代碼集合與具名樣式，不另寫遮罩)。服務的console常被收進日誌系統，訂閱函數所拋錯誤的訊息可能帶有主鍵(下游系統中可能是使用者識別或電子郵件)、資料值或連線字串，不應預設落入日誌，故**預設只輸出固定標籤與不含個資之摘要**。連線字串與帳密(`opt.url`整串、帳密段、密碼、URL編碼與解碼形式、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值，如`tlsCertificateKeyFilePassword`、`proxyPassword`、`proxyUsername`與`authMechanismProperties`內的`AWS_SESSION_TOKEN`)於**診斷輸出之任何管道**(預設、`logDetail`、`funLog`)一律以`***`取代。
+本套件只於三種情形自行輸出，皆為不改變操作結果或無法由回傳值得知之錯誤：①`change`或`error`事件的訂閱函數拋錯；②操作已有結果而關閉連線失敗；③清除本批已寫入者失敗(`insert`、`insertBulk`、`insertGfs`)。所有輸出皆經**單一出口**：[wsemi](https://github.com/yuda-lyu/wsemi)之`getDiag`(遮罩、摘要、輸出規則皆由wsemi之共用模組`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`擁有，各函數之用法與已知限制見其說明；本套件只宣告秘密來源、代碼集合與具名樣式，不另寫遮罩)。服務的console常被收進日誌系統，訂閱函數與資料庫之錯誤訊息可能帶有主鍵(下游系統中可能是使用者識別或電子郵件)、資料值或連線字串，不應預設落入日誌，故**預設只輸出固定標籤與不含個資之摘要**。連線字串與帳密(`opt.url`整串、帳密段、密碼、URL編碼與解碼形式、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值，如`tlsCertificateKeyFilePassword`、`proxyPassword`、`proxyUsername`與`authMechanismProperties`內的`AWS_SESSION_TOKEN`)於**診斷輸出之任何管道**(預設、`logDetail`、`funLog`)一律以`***`取代。
 
 | 選項 | 預設 | 說明 |
 |---|---|---|
-| `opt.logDetail` | `false` | 為`true`時於console輸出標籤與遮罩後之細節(`console.log(label, 訂閱函數所拋之錯誤之遮罩副本)`)。可能含資料值與id，**僅供除錯**。非`true`之值一律忽略並用預設(型別錯誤處理同`opt.autoGenPk`)。 |
+| `opt.logDetail` | `false` | 為`true`時於console輸出標籤與遮罩後之細節(`console.log(label, 該錯誤之遮罩副本)`)。可能含資料值與id，**僅供除錯**。非`true`之值一律忽略並用預設(型別錯誤處理同`opt.autoGenPk`)。 |
 | `opt.funLog` | 無 | 函數`(label, safe, detail)`。給予時診斷輸出**只**交給它、不寫console。`label`為固定標籤，`safe`為不含個資之摘要(只含`mode`、`errType`、`errCode`)，`detail`為完整細節(無細節時不帶此引數)，其中連線憑證已以`***`取代，供使用端自行遮罩或轉送至自己的日誌。`detail`是**遮罩拷貝**且有大小與深度上限(規則見wsemi之`maskDiagCopy`)，不會執行使用端的getter、自訂`inspect`等程式，不改動原物件。非函數之值忽略；`funLog`拋錯、回傳reject之原生promise，皆不影響操作。 |
 
 兩個選項皆於建構時取值，其後改動`opt`不影響已建立之實例。
@@ -381,6 +404,8 @@ MongoDB的BSON會把孤立代理字元(UTF-16代理對被拆開後只剩一半�
 |---|---|---|
 | `change`訂閱函數拋錯 | `console.log(err)`：整個錯誤，含訂閱函數自行放入訊息的任何內容 | `change handler threw { mode: 'insert', errType: 'Error' }`：操作別、錯誤類別，以及(有時)機器代碼(`ECONNREFUSED`類、`ERR_`開頭、不大於99999的整數) |
 | `error`訂閱函數拋錯 | `console.log(errEmit)` | `error handler threw { mode: 'select', errType: 'Error' }` |
+| 關閉連線失敗 | 不輸出(改以該錯誤`reject`) | `client end failed { mode: 'insert', errType: 'Error' }` |
+| 清除本批已寫入者失敗 | 不輸出(改以刪除之錯誤`reject`) | `undo partial insert failed { mode: 'insertBulk', errType: 'Error', errCode: 13 }`：`errCode`為刪除失敗之原因，本次寫入之原錯誤見`reject`之`cause` |
 
 ```alias
 // 正式環境: console上只有標籤與摘要
@@ -418,7 +443,7 @@ let wf = WOrm({
 select(find)        → [ {...}, {...} ]                    無符合為 []
 selectByPk(pk)      → {...} | null
 
-insert(data, option)              → { n, nInserted, ok }
+insert(data, option)              → { n, nInserted, ok }            已存在者跳過，其他失敗整批reject且不寫入任何一筆
 insert(data, {returnList: true})  → [ { n, nInserted, ok }, ... ]   與輸入等長保序
 insertBulk(data)                  → { n, nInserted, ok }            衝突即整批reject且不寫入任何一筆
 save(data, option)  → [ { n, nInserted, nModified, ok }, ... ]
@@ -496,7 +521,7 @@ delAll(find)        → { n, nDeleted, ok }
 | `false`（預設） | `{ n, nInserted, ok }` |
 | `true` | 與輸入**等長且保序**之陣列，元素為`{ n, nInserted, ok }` |
 
-逐筆元素：已插入者`nInserted`為`1`，主鍵已存在而跳過者（含同批重複之非首筆）為`0`；`n`與`ok`恆為`1`——`insert`的任何錯誤都是整批性錯誤而`reject`，故逐筆元素不出現`ok: 0`與`err`。
+逐筆元素：已插入者`nInserted`為`1`，主鍵已存在而跳過者（含同批重複之非首筆）為`0`；`n`與`ok`恆為`1`——`insert`的任何錯誤都是整批性錯誤而`reject`，故逐筆元素不出現`ok: 0`與`err`。連線字串帶`w=0`者不知寫入與否，各筆`nInserted`恆為`0`。
 
 ```alias
 let rs = await wo.insert([
@@ -524,25 +549,40 @@ let rsNew = data.filter((v, k) => rs[k].nInserted === 1)
 |---|---|---|
 | 主鍵已存在 | 跳過該筆，整批`ok: 1` | **整批`reject`，且不寫入任何一筆** |
 | 同批重複主鍵 | 僅首筆計入`nInserted` | 視為衝突，整批`reject` |
+| 其他唯一欄位衝突(主鍵不存在者) | 整批`reject`，且不寫入任何一筆 | 同左 |
+| 其他失敗(驗證失敗、斷線、逾時等) | 整批`reject`，且不寫入任何一筆(限制見下) | 同左 |
 | `nInserted` | 實際插入筆數，`0 ≤ nInserted ≤ n` | 成功時恆等於`n` |
 | 適用場景 | 一般寫入，資料表可能已有既有資料 | 批次匯入，本即預期無衝突 |
 
-確無衝突時兩者的可觀察結果完全相同（皆回`{ n, nInserted: n, ok: 1 }`），差異只在有衝突時顯現。需要逐筆處置者用`insert`；`insertBulk`不提供逐筆結果，故不出現`ok: 0`與`err`。
+確無衝突時兩者的可觀察結果完全相同（皆回`{ n, nInserted: n, ok: 1 }`），差異只在主鍵衝突時顯現。需要逐筆處置者用`insert`；`insertBulk`不提供逐筆結果，故不出現`ok: 0`與`err`。
 
-**本套件的`insertBulk`不會比`insert`快**——`insert`本來就是一次往返且計數精確。提供它是為了語義（全有全無）與跨套件的可替換性。
+重送同一批資料時主鍵與其他唯一欄位皆會衝突，MongoDB只回報其中之一；`insert`對此以主鍵再查一次，主鍵已存在者仍為跳過，不會因為回報的是其他欄位而`reject`。
+
+因逐筆錯誤而`reject`者，`err.writeErrors`內各筆之`err.index`為該筆於輸入陣列之位置。
+
+**本套件的`insertBulk`不比`insert`快多少**——單筆寫入時`insert`直接送出；2筆以上於replica set與分片叢集上，`insert`多一次以主鍵查詢已存在者。提供`insertBulk`是為了語義（主鍵衝突即整批拒絕）與跨套件的可替換性。
 
 ### 全有全無的達成方式
 
-依部署而異，由套件於執行期以`hello`回應自動判定（`setName`或`msg`為`isdbgrid`），每個實例判定一次：
+`insert`與`insertBulk`依部署而異，由套件於執行期以`hello`回應自動判定（`setName`或`msg`為`isdbgrid`），每個實例判定一次；`insertGfs`因驅動之GridFS寫入不支援交易，兩種部署皆以清除達成：
 
-| 部署 | 作法 |
+| 函數與部署 | 作法 |
 |---|---|
-| replica set / 分片叢集 | 以交易包覆`insertMany`，失敗即回滾 |
-| standalone | **無交易可用**，改以補償動作：偵測到衝突後刪除本次已寫入者，再`reject` |
+| `insert`、`insertBulk`於replica set / 分片叢集 | 以交易包覆`insertMany`，失敗即回滾；`insert`於交易內先查出主鍵已存在者，只送其餘 |
+| `insert`、`insertBulk`於standalone | **無交易可用**，改以補償動作：失敗後刪除本次已寫入者，再`reject` |
+| `insertGfs` | 任一檔失敗後刪除本批各檔之`files`與`chunks`，再`reject` |
 
-補償動作刪除的依據是**本次由驅動在用戶端產生的`_id`**，與呼叫前既有資料的`_id`必不相同，故縱使該筆的`id`已存在也不會誤刪既有資料。
+`insert`去除同批重複後只有1筆者，單次寫入本即全有全無，不使用交易亦不補償。
 
-> **standalone 的限制**：補償動作於正常運作下可使狀態回復如初，但**行程若於補償途中中止（斷電、強制終止），已寫入的部分可能殘留**。這是無交易可用的固有限制。需要嚴格保證者請部署 replica set（單成員即可啟用交易）。
+補償動作刪除的依據是**本次在用戶端產生的`_id`**(由本套件於送出前補上，連線字串帶`forceServerObjectId=true`者亦同)：呼叫端給予`_id`者一律拒收（見〈資料之鍵名〉），故與呼叫前既有資料的`_id`必不相同，縱使該筆的`id`已存在也不會誤刪既有資料。`insertGfs`同理，以本次產生之檔案識別碼清除。
+
+補償或清除本身失敗時，`reject`之訊息為`can not undo partial insert, some data may remain`，表示庫內可能留有本批之部分資料；`cause`為寫入時之原錯誤，刪除失敗之原因由診斷輸出（標籤`undo partial insert failed`）取得。
+
+> **standalone 與 `insertGfs` 的限制**：補償不是交易，下列三種情形無法保證，需要嚴格保證者請部署 replica set（單成員即可啟用交易；`insertGfs`於任何部署皆受此限）：
+>
+> - 行程於寫入或補償途中中止（斷電、強制終止），已寫入的部分會殘留。
+> - 逾時或斷線者，伺服器於補償之後才完成該次寫入，該部分會殘留。
+> - 補償之前他方已看得到本批已寫入之列：他方`insert`同一`id`會得到「已存在」，`save`同一`id`會更新成功，其後該列隨補償消失。
 
 ## Events
 
@@ -554,6 +594,7 @@ error   (mode, data, err)   整批性錯誤於 reject 前；逐筆失敗於該�
 
 mode    函數名稱，如 'insert'、'save'、'del'、'delAll'、'select'、'selectByPk'、'insertGfs' 等
 data    輸入數據，無輸入數據者（如 delAll、select、selectByPk）為 null
+res     操作結果之複本，內容同 resolve 值；改寫它不影響回傳值
 err     錯誤訊息字串(訊息為空者為'unknown error')
 ```
 
@@ -578,6 +619,8 @@ wo.on('error', function(mode, data, err) {
 **正常結果不發出`error`。** `insert`全數已存在、`save`合併後內容相同而未寫入、`del`主鍵未命中、`delAll`條件無命中、`selectByPk`查無數據，皆為正常結果而非錯誤。
 
 **收到`error`不表示該次呼叫失敗。** 逐筆失敗時整批仍 resolve，欲判斷整批成敗仍依上方「判讀準則」。
+
+**關閉連線失敗不發出事件，亦不改變結果。** 每次操作結束時會關閉連線，此時結果已定案，關閉失敗只交診斷輸出(標籤`client end failed`)。
 
 `save`於逐筆插入時另發出`mode`為`'insert'`之`change`事件，供區辨新增與更新。讀取函數（`select`、`selectByPk`、`selectByPkGfs`）不發出`change`。
 
@@ -614,6 +657,32 @@ let woOff = WOrm({ url, db: 'worm', cl: 'users', autoGenPk: false })
 await woOff.insert({ id: 'id-peter', name: 'peter' }) // => { n: 1, nInserted: 1, ok: 1 }
 await woOff.insert({ name: 'peter' })                 // => reject: invalid data[0].id, autoGenPk is false
 ```
+
+## 資料之列
+
+`insert`、`insertBulk`、`save`之各筆須為**一般物件**：`Object.prototype.toString`之標籤為`[object Object]`，且沒有可呼叫之`toBSON`(自有或繼承)。不合者於連線與寫入之前拒收，訊息為`invalid data: not an object at [data[<k>]]`；`insert`、`insertBulk`整批`reject`，`save`該筆`ok: 0`附`err`，同批其他筆照常。
+
+- 拒收者包括`null`、數字、字串、陣列、函數、`Date`、`Map`、帶`Symbol.toStringTag`之類別實例等。`Map`存入的是其項目，帶`toBSON`者存入的是其回傳值，皆不是本套件所檢核之欄位。
+- 沒有`toBSON`之類別實例照常接受，只存其自有可列舉之欄位。
+- 只管各筆本身，欄位之值不受限。
+- `data`本身既不是陣列、標籤也不是`[object Object]`者(如直接傳入一個`Map`)視為無數據，不在此列；陣列只有1筆而該筆為`null`、`undefined`、空字串、`NaN`或空陣列者亦同，回無數據之結果而不拒收。
+
+## 資料之鍵名
+
+`insert`、`insertBulk`、`save`之資料，其**頂層**之鍵不得為下列三種，於連線與寫入之前拒收。訊息為固定詞彙，不寫出呼叫端之鍵名：
+
+| 頂層之鍵 | 訊息 | 理由 |
+|---|---|---|
+| `_id`，含繼承自原型者與不可列舉者 | `invalid data: key is reserved at [data[<k>]._id]` | `_id`為MongoDB內部欄位，`select`不回傳它，寫入與讀回即不一致；且補償動作以`_id`刪除本批已寫入者，由呼叫端給予時會刪到既有之列 |
+| 含`.` | `invalid data: key contains "." at [data[<k>].<invalid key>]` | `save`會把它當成巢狀路徑而改寫他欄，`insert`則存成同名之欄，兩者結果不同；且含`.`之欄無法以條件(find)查詢 |
+| 以`$`開頭 | `invalid data: key starts with "$" at [data[<k>].<invalid key>]` | 同上 |
+
+- `insert`、`insertBulk`整批`reject`，不連線、不寫入任何一筆；`save`該筆`ok: 0`附`err`，同批其他筆照常。事件比照其他檢核失敗。
+- **巢狀物件內之鍵不受限**，`{ id: 'a', profile: { 'x.y': 1, _id: 2 } }`照常存取。
+- 要更新巢狀欄位者給整個物件：`save({ id: 'a', profile: { role: 'admin' } })`會以該物件取代整個`profile`，須保留其他子欄位者先讀出再合併。
+- 由`select`取得之資料不含`_id`，可直接交給`save`；自行以官方driver讀出者須先去除`_id`。
+- `insertGfs`只寫入`id`與`u8a`，其餘鍵不寫入，故不檢核。
+- 此規則只有本套件有，其他`w-orm-*`套件照存這些鍵；由其他套件改用本套件時須先確認資料不含之。
 
 ## 字串良構檢核
 
@@ -655,7 +724,7 @@ invalid opt.cl: string contains lone surrogate
 - 輸入數據之`id`須為**自有可列舉之資料屬性**，繼承(原型鏈上，如類別之存取器、`Object.create({ id })`)或自有不可列舉者一律視為未帶(`insert`、`insertBulk`、`save`、`insertGfs`於`autoGenPk`為`true`時自動產生、為`false`時`reject`；`del`、`delGfs`該筆`ok: 0`)，見〈破壞性變更〉。MongoDB驅動亦只序列化自有可列舉屬性，一般之資料物件(物件字面值、`JSON.parse`之結果)不受影響。以`Proxy`作為`delGfs`之列(不複製)而僅以`get`陷阱虛擬`id`、目標物件無該自有屬性者，亦視為未帶。
 - `insertGfs`只寫入`id`(檔名)與`u8a`(內容為位元組)，其餘欄位不寫入，故不檢核資料之其他欄位；`u8a`內容不屬字串。
 - `String`包裝物件(`new String(...)`)作為**資料值**時，其字串值受檢核，但BSON以字元索引存成子文件，成對代理會被拆成孤立碼元，本套件不解包、不改存放形式；實務上資料不會使用`String`包裝物件。
-- 自訂`toJSON`/序列化函式之輸出不在檢核範圍。
+- 欄位之值帶自訂`toJSON`、`toBSON`等序列化函式者，其輸出不在檢核範圍；整筆資料帶`toBSON`者拒收(見〈資料之列〉)。
 - 資料鍵名含NUL不由本套件檢核(值之NUL亦不檢查)，鍵名含NUL者由MongoDB驅動拒收，其錯誤訊息為驅動所產生，會含鍵名片段；本套件自身之訊息一律不回顯值。
 - 不合格筆之`n`：`save`為`1`(沿用既有逐筆失敗之形狀`{ n: 1, nInserted: 0, nModified: 0, ok: 0, err }`)，`del`/`delGfs`為`0`(`{ n: 0, nDeleted: 0, ok: 0, err }`)；判斷是否真的寫入或刪除請一律看`ok`、`nInserted`、`nModified`、`nDeleted`。
 
@@ -674,6 +743,65 @@ await wo.del(cand.map(r => ({ id: r.id })))
 ```
 
 以孤立代理字元定址舊列(`del({ id: 'a\uD800' })`、`selectByPk('a\uD800')`)已被拒收，不會再命中以`U+FFFD`存放之他筆。
+
+## 時限
+
+| 選項 | 預設 | 說明 |
+|---|---|---|
+| `opt.connectTimeoutMs` | `30000` | 等到可用伺服器之上限(毫秒) |
+| `opt.queryTimeoutMs` | `300000` | **單一指令**等待伺服器回應之上限(毫秒) |
+
+```alias
+let wo = WOrm({ url, db: 'worm', cl: 'users', connectTimeoutMs: 5000, queryTimeoutMs: 60000 })
+
+//補償或清除亦失敗者最外層沒有code, 原錯誤在cause
+let isTimeout = (err) => err.code === 'TIMEOUT' || (err.cause && err.cause.code === 'TIMEOUT')
+
+wo.insert(rows)
+    .catch((err) => {
+        if (isTimeout(err)) {
+            // 時限內未完成, 是否已寫入不明: 先查再決定, 或以自備之id重送
+        }
+    })
+```
+
+另有驅動之`connectTimeoutMS`(預設`30000`，只能由連線字串設定)限制**每次建立新連線**之時間，上列兩個選項不影響它。逾時之連線不再使用，驅動之自動重試、補償之刪除與關閉連線各須另建新連線；整機不回應時，一次操作可能因此多等兩次以上。
+
+- `connectTimeoutMs`不宜低於`1000`：斷線後驅動至少隔500毫秒才重新探測伺服器，時限過短則補償之刪除等不到可用伺服器而失敗，留下本批已寫入者。
+- 有效值為`1`至`2147483647`之整數，數字或整數字串皆可；其他值(`0`、負數、小數、`null`等)視為未給。讀取即拋錯者建構時同步`throw`：`invalid opt.connectTimeoutMs: must be a readable value`。兩者於建構時取值，其後改動`opt`無效。
+- 優先序為：選項之有效值、連線字串之同義參數(`serverSelectionTimeoutMS`、`socketTimeoutMS`)、預設。連線字串之`timeoutMS`於現行驅動無作用。
+- 逾時者`reject`，`code`為`'TIMEOUT'`，錯誤類別與訊息為驅動所給；`save`、`del`、`delGfs`之逐筆逾時為該筆`ok: 0`附`err`。伺服器未啟動或位址連不上者亦等到`connectTimeoutMs`為止，同為`'TIMEOUT'`。斷線、重複鍵等其他錯誤不帶此代碼。
+- **整機不回應**(主機暫停、網路中斷而連線未關閉)由驅動之監控先發現，取預設值時約40秒即中斷執行中之指令，同為`'TIMEOUT'`。其後還要等可用伺服器者(讀取與replica set上寫入之自動重試、補償之刪除)每次再加`connectTimeoutMs`。
+- 補償或清除亦失敗者(`can not undo partial insert, some data may remain`)**最外層沒有`code`**，逾時與否看`err.cause.code`。伺服器持續不回應時，standalone之多筆`insert`、`insertBulk`與任何部署之`insertGfs`即屬此類。
+- **寫入與刪除逾時者結果不明**：時限只在用戶端，伺服器可能仍在執行。重試前先查，或以自備之`id`重送(`insert`會跳過已寫入者)；未帶`id`而由套件產生者，重送會寫入第二份。單筆寫入遇斷線者結果同樣不明(不帶`'TIMEOUT'`)，處置相同。
+- 建索引、刪除大量數據可能超過5分鐘，請調大`queryTimeoutMs`。
+
+時限是每個指令各自計算，不是整個操作之上限。指令不獲回應時，整個操作落定之時間約為`queryTimeoutMs`之下列倍數：
+
+| 操作 | 上限約為 |
+|---|---|
+| `select`、`selectByPk`、`selectByPkGfs`、`delAllGfs` | 2倍(驅動對讀取自動重試1次；`delAllGfs`先查找再刪除) |
+| 單筆`insert` | standalone為1倍；replica set由驅動重試1次，約2倍。遇其他唯一欄位衝突者另加以主鍵查證之2倍 |
+| 多筆`insert`、`insertBulk`於replica set | **120秒加約3倍(預設值時約15分鐘)**：驅動於120秒內反覆重試整個交易，每次另含中止交易之指令；調小`queryTimeoutMs`不會縮短這120秒 |
+| 多筆`insert`、`insertBulk`於standalone | 寫入1倍，另加補償之刪除1倍(逾10000筆者每10000筆一次)。遇其他唯一欄位衝突者另加以主鍵查證之2倍 |
+| `insertGfs` | 1個小檔於standalone約4倍、replica set約5倍(查找2倍、寫入1或2倍、清除1倍) |
+| `save`、`del`、`delGfs` | 逐筆各自計時，每筆至多2倍 |
+| `delAll` | 1倍 |
+
+上表另加建立連線與首次寫入時建立索引之時間；整機不回應者見上列說明。
+
+## 限制
+
+- **每次操作各開一條連線，結束即關閉**：同時進行之操作數即為連線數。大量並行之呼叫請由呼叫端限制同時數，或合併為一次多筆呼叫。
+- **連線字串帶`w=0`(不等待寫入確認)時，衝突與失敗皆無從得知**：`insert`(含`returnList: true`之各筆)、`save`、`del`、`delAll`、`delGfs`、`delAllGfs`之計數恆為`0`(寫入與刪除仍會執行)；`insertBulk`於standalone、`insertGfs`於任何部署一律回報全數寫入，已存在同一`id`者亦然；於replica set上`insertBulk`與多筆`insert`會`reject`(交易不支援`w=0`)。需要計數或全有全無者不可使用`w=0`。
+- **主鍵以逐字比對**，資料表之預設定序須為二進位比對(MongoDB未另設定時即是)。預設定序不分大小寫者，唯一索引視`'A'`與`'a'`為同一主鍵，`save`、`del`、`selectByPk`會命中大小寫不同之他筆，`insert`之略過與否亦依部署而異，本套件不支援。
+- **寫入已完成而未達連線字串所要求之write concern者會`reject`，但資料已在庫內**(如`w=majority`而多數成員離線)，屬結果不明，處置同逾時。
+- **一批過大之寫入須分批**：交易另受伺服器之交易時限限制(預設60秒)，超過者整批`reject`且不寫入任何一筆。
+- **提交交易之回覆遺失者**(提交當下斷線)結果不明，但只會是全部寫入或全部未寫入，不會是部分。
+- **主鍵已存在、而該列又不合資料表之驗證條件者**：伺服器先檢查驗證條件，故單筆`insert`與standalone之多筆`insert`為`reject`；replica set與分片叢集之多筆`insert`先查出已存在者而不送出，故為跳過。兩者皆不寫入該筆。
+- **`delAll`、`delAllGfs`不保證全有全無**：執行中斷線或逾時者可能已刪除一部分，可直接重送。
+- standalone之補償與`insertGfs`之清除見〈全有全無的達成方式〉。
+- **GridFS之孤立`chunks`**：上傳或刪除途中斷線、行程中止者，可能留下沒有對應`files`之`chunks`。它們只占空間，不影響讀取、寫入與刪除，亦不會被`selectByPkGfs`、`delGfs`、`delAllGfs`觸及。上傳中之檔案同樣是先有`chunks`而後有`files`，兩者外觀相同，**不得只憑查無`files`即認定為孤立**；要清理者須先確定沒有任何上傳在進行。
 
 ## Upgrading
 
@@ -779,7 +907,7 @@ GridFS函數之參數與回傳形狀比照一般操作，數據物件為`{ id, u
 
 `delAllGfs(find)`之`find`適用上方「條件(find)白名單」(`<cl>.files`之欄位如`filename`、`length`、`uploadDate`可用，`metadata.*`等點路徑不可用)，不給條件即刪除全部檔案。
 
-`insertGfs`同樣具備「已存在則跳過」語義，以`<cl>.files`之`filename`唯一索引達成，升級前提與一般操作相同。GridFS無法於單一原子操作內取代既有內容，故不提供`saveGfs`，更新請以`delGfs`後再`insertGfs`完成。
+`insertGfs`同樣具備「已存在則跳過」語義，以`<cl>.files`之`filename`唯一索引達成，升級前提與一般操作相同；其他失敗者清除本批全部檔案後`reject`(見〈全有全無的達成方式〉)。`delGfs`與`delAllGfs`執行中被他方先刪除之檔案視為未命中，不計入`nDeleted`。GridFS無法於單一原子操作內取代既有內容，故不提供`saveGfs`，更新請以`delGfs`後再`insertGfs`完成。
 
 ```alias
 import WOrm from './src/WOrmMongodb.mjs'

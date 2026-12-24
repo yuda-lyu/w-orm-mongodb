@@ -145,17 +145,31 @@ let isGone = async (ctName) => {
         .catch((err) => `${err.stderr || ''}`.toLowerCase().indexOf('no such') >= 0)
 }
 
+//whyGone, 取已結束容器之離開碼與最後一筆錯誤紀錄, 帶--rm者結束即移除而取不到, 回傳空字串
+let whyGone = async (ctName) => {
+    let code = await docker(['inspect', '-f', '{{.State.ExitCode}}', ctName]).then((r) => r.stdout.trim()).catch(() => '')
+    if (code === '') {
+        return ''
+    }
+    let line = await docker(['logs', '--tail', '200', ctName])
+        .then((r) => `${r.stdout}\n${r.stderr}`.split('\n').filter((v) => /"s":"[EF]"/.test(v)).pop() || '')
+        .catch(() => '')
+    return `(離開碼${code}${line === '' ? '' : `, ${line.slice(0, 400)}`})`
+}
+
 //waitReady, 輪詢至就緒, 首次需拉取映像故給予較長時間; 每次試連最多2秒, 加上間隔共約360秒, 呼叫端之before須另給更長之時限
-//容器已結束者不再等待, 直接報出
-let waitReady = async (fnProbe, port, ctName, msgErr) => {
+//容器已結束者不再等待, 直接報出(錯誤物件帶gone為true); budget.n為剩餘試連次數, 重起容器者傳入同一物件, 使總等待時間不因重起而加長
+let waitReady = async (fnProbe, port, ctName, msgErr, budget = { n: 90 }) => {
     let t0 = Date.now()
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; budget.n > 0; i++) {
+        budget.n--
         let ok = await fnProbe(port)
         if (ok) {
             return
         }
         if (i % 5 === 4 && await isGone(ctName)) {
-            throw new Error(`${msgErr}: 容器[${ctName}]於${Math.round((Date.now() - t0) / 1000)}秒內已結束`)
+            let why = await whyGone(ctName)
+            throw Object.assign(new Error(`${msgErr}: 容器[${ctName}]於${Math.round((Date.now() - t0) / 1000)}秒內已結束${why}`), { gone: true })
         }
         await delay(2000)
     }
@@ -164,17 +178,34 @@ let waitReady = async (fnProbe, port, ctName, msgErr) => {
 
 //startContainer, 創建standalone容器並等待服務就緒, 回傳容器對外埠
 //mongo映像以MONGO_INITDB_ROOT_USERNAME、MONGO_INITDB_ROOT_PASSWORD即建妥帳號, 無須另跑建置語句
+//帶帳號者映像分兩段啟動: 先起臨時服務建帳號, 關閉後再起正式服務; 整機忙碌時正式服務偶因容器內27017尚未釋放而以離開碼48結束
+//(實測並行24個中1個, 紀錄為Address already in use), 屬映像之啟動競爭, 故就緒前自行結束者印出原因並重起, 最多3次
+//不帶--rm, 否則結束即移除而無從得知原因
 let startContainer = async (ctName) => {
+    let budget = { n: 90 }
+    let nTry = 3
+    for (let i = 1; ; i++) {
 
-    //run
-    let ctPort = await runContainer(ctName, (port) => {
-        return ['run', '-d', '--rm', '--name', ctName, '-e', `MONGO_INITDB_ROOT_USERNAME=${ctUser}`, '-e', `MONGO_INITDB_ROOT_PASSWORD=${ctPassword}`, '-p', `${port}:27017`, ctImage]
-    })
+        //run
+        let ctPort = await runContainer(ctName, (port) => {
+            return ['run', '-d', '--name', ctName, '-e', `MONGO_INITDB_ROOT_USERNAME=${ctUser}`, '-e', `MONGO_INITDB_ROOT_PASSWORD=${ctPassword}`, '-p', `${port}:27017`, ctImage]
+        })
 
-    //waitReady
-    await waitReady(probeReady, ctPort, ctName, 'mongodb容器啟動逾時')
+        //waitReady
+        let err = await waitReady(probeReady, ctPort, ctName, 'mongodb容器啟動逾時', budget)
+            .then(() => null)
+            .catch((e) => e)
+        if (err === null) {
+            return ctPort
+        }
 
-    return ctPort
+        //僅就緒前自行結束者可重起, 逾時者往外拋
+        if (err.gone !== true || i >= nTry) {
+            throw err
+        }
+        console.log(`${err.message}, 第${i}次重起`)
+
+    }
 }
 
 //startContainerRs, 創建replica set容器並等待PRIMARY就緒, 回傳容器對外埠

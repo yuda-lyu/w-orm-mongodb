@@ -8,7 +8,7 @@ import cvOrmStrCases from 'wsemi/src/_cvOrmStrCases.mjs'
 import { delay, genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
 
 
-//字串良構檢核(孤立代理字元、NUL)之接線測試, 規則見CLAUDE_rulebook.md R-ORMSTR-01
+//字串良構檢核(孤立代理字元、NUL)之接線測試, 規則見sgud/rule/rulebook.md R-ORMSTR-01
 //契約案例表(wsemi/src/_cvOrmStrCases.mjs)逐案對公開API執行, 每案使用全新資料表; 種子、快照與驗證一律由驅動直接讀寫, 不經受測套件(GridFS之預存與比對除外)
 //另含本套件專屬案: opt.url無效之8函數error事件、整批不合格不建立MongoClient、檢查之值即使用之值、去回顯、BSON型別值、既有資料檢出與清除、容器volume回收
 

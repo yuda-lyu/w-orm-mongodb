@@ -1,12 +1,14 @@
 import assert from 'assert'
 import mongodb from 'mongodb'
 import WOrm from '../src/WOrmMongodb.mjs'
-import { genUrlRs, startContainerRs, stopContainer } from './lib/api-setup.mjs'
+import { delay, genUrlRs, startContainerRs, stopContainer } from './lib/api-setup.mjs'
+import atomicCases from './lib/api-atomic.mjs'
 
 
 //insertBulk之全有全無有兩條實作路徑, 依部署而異:
 //具replica set或分片叢集者以交易包覆, standalone無交易可用而以補償動作達成
 //本檔專測交易路徑, 故另起replica set容器; 補償路徑見api-basic.test.mjs之insertBulk
+//2筆以上之insert亦走相同之兩條路徑(R-ATOMIC-01), 兩種部署共用之案見test/lib/api-atomic.mjs
 
 
 let ctName = 'worm-test-mongodb-rs'
@@ -285,6 +287,75 @@ describe('insertBulk by transaction', function() {
     vans[21] = [{ n: 1, nDeleted: 1, ok: 1 }]
     it(`should get ${JSON.stringify(vans[21])} for del on replica set`, async function() {
         assert.strict.deepStrictEqual(vget[21], vans[21])
+    })
+
+})
+
+
+describe('insert is all or nothing (replica set, by transaction)', function() {
+    let { mk, rej, getClient } = atomicCases({ kind: 'replica set', getUrl: () => genUrlRs(ctPort), db: 'atomic' })
+
+
+    describe('control: another transaction holds the same id', function() {
+
+        //hold, 他方於交易中寫入id為x者而未提交, 期間執行fn, 300毫秒後提交或中止; fn於他方結束之前不得落定
+        let hold = async (col, act, fn) => {
+            let session = getClient().startSession()
+            try {
+                session.startTransaction()
+                await col.insertOne({ id: 'x', by: 'other' }, { session })
+                let bDone = false
+                let p = fn().then((v) => ({ v }), (err) => ({ err }))
+                p.then(() => {
+                    bDone = true
+                })
+                await delay(300)
+                assert.strictEqual(bDone, false, '他方之交易結束前不得落定')
+                await session[act]()
+                return await p
+            }
+            finally {
+                await session.endSession()
+            }
+        }
+
+        for (let [nm, rows] of [['several rows (transaction)', [{ id: 'x', by: 'me' }, { id: 'y', by: 'me' }]], ['one row', [{ id: 'x', by: 'me' }]]]) {
+
+            it(`${nm}: the other one commits: the row is skipped`, async function() {
+                let { w, col } = await mk({ seeds: [{ id: '0' }] })
+                await w.insert({ id: '0' })
+                let r = await hold(col, 'commitTransaction', () => w.insert(rows, { returnList: true }))
+                assert.deepStrictEqual(r, { v: rows.map((v) => ({ n: 1, nInserted: v.id === 'x' ? 0 : 1, ok: 1 })) })
+                assert.strictEqual((await w.selectByPk('x')).by, 'other')
+            })
+
+            it(`${nm}: the other one aborts: the row is written`, async function() {
+                let { w, col } = await mk({ seeds: [{ id: '0' }] })
+                await w.insert({ id: '0' })
+                let r = await hold(col, 'abortTransaction', () => w.insert(rows, { returnList: true }))
+                assert.deepStrictEqual(r, { v: rows.map(() => ({ n: 1, nInserted: 1, ok: 1 })) })
+                assert.strictEqual((await w.selectByPk('x')).by, 'me')
+            })
+
+        }
+
+    })
+
+
+    describe('control: parameters in the connection string', function() {
+
+        it('readPreference=secondaryPreferred: several rows are written and existing ones are skipped', async function() {
+            let { w } = await mk({ qs: 'readPreference=secondaryPreferred', seeds: [{ id: '1' }] })
+            assert.deepStrictEqual(await w.insert([{ id: '1' }, { id: '2' }, { id: '3' }]), { n: 3, nInserted: 2, ok: 1 })
+        })
+
+        it('w=0: a transaction does not support it, so insertBulk and an insert of several rows reject and write nothing', async function() {
+            let { w, ids } = await mk({ qs: 'w=0', seeds: [{ id: '0' }] })
+            await rej(w.insertBulk([{ id: '1' }, { id: '2' }]))
+            await rej(w.insert([{ id: '1' }, { id: '2' }]))
+            assert.deepStrictEqual(await ids(), ['0'])
+        })
+
     })
 
 })

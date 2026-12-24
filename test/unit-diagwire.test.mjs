@@ -13,11 +13,12 @@ import { build, ops, specOf, run } from './tools/fakeMongo.mjs'
 //站點全集(src/WOrmMongodb.mjs, 對應rulebook R-DIAG-01之站點表):
 //  S1 批次catch(11函數) outErr: 外來值經diag.err、本套件自身之固定詞彙錯誤(ownErr、cvFind)原樣
 //  S2 逐筆err(save、del、delGfs) outMsg: 外來值之訊息經diag.mask
-//  S3 closeClient(finally內關閉連線) diag.err
+//  S3 closeClient(finally內關閉連線) -> diag(level為log, 摘要含操作別), 不改變操作之結果(R-CLOSE-01)
 //  S4 cloneData(insert、insertBulk、save、del複製使用端輸入): 2026-11-20(第557項A3)起複製處拋錯者一律固定詞彙invalid data: must be a readable value, 外來值不轉出、不經diag.err;
 //     複製之後才讀取之外來值(原型上之存取器)仍經S1之outErr遮罩
 //  S5 genClient(new MongoClient)之同步拋錯: 於各函數之try內, 由S1遮罩
 //  S6 emitChange、emitError之訂閱函數拋錯 -> diag(level為log)
+//  S7 undoAndThrow(清除部分寫入失敗) -> diag(level為log); 其reject為固定詞彙(ownErr), cause為經outErr遮除憑證之原錯誤
 
 
 let ctxOf = () => dc.mkCtx({ util: true })
@@ -73,10 +74,26 @@ describe('wsemi共用語料之接線(D5): wire子集 x 本套件之真實呼叫�
     //  adapt:         語料之期望為其call()回傳之形狀, 本套件之呼叫點形狀不同, 以接線版斷言(下方各adapt案)
     //  n/a:           本套件未宣告該來源(儲存路徑、權杖)或未使用該函數
     let DISPOSITION = {
-        T01: 'detail+reject', T07: 'detail+reject', K01: 'detail+reject', K09: 'detail+reject', V02: 'detail+reject', E01: 'detail+reject', E07: 'detail+reject', P01: 'detail+reject', S07: 'detail+reject',
-        C01: 'adapt(safe)', O01: 'adapt(logDetail console)', O15: 'adapt(safeKeys宣告)',
-        R01: 'adapt(reject身分)', R02: 'adapt(等價案: 畸形網址片段, opt.url為單一來源)', R04: 'adapt(reject字串)', R07: 'adapt(固定詞彙reject原樣, 見下方「固定詞彙」)', R12: 'adapt(reject不遮帳號、detail遮帳號)',
-        R11: 'adapt(reject不遮儲存路徑: 本套件未宣告paths, 錯誤自帶path原樣)', A01: 'n/a(本套件不用genDiagFunLog)', A07: 'n/a(本套件不用genDiagFunLog)',
+        T01: 'detail+reject',
+        T07: 'detail+reject',
+        K01: 'detail+reject',
+        K09: 'detail+reject',
+        V02: 'detail+reject',
+        E01: 'detail+reject',
+        E07: 'detail+reject',
+        P01: 'detail+reject',
+        S07: 'detail+reject',
+        C01: 'adapt(safe)',
+        O01: 'adapt(logDetail console)',
+        O15: 'adapt(safeKeys宣告)',
+        R01: 'adapt(reject身分)',
+        R02: 'adapt(等價案: 畸形網址片段, opt.url為單一來源)',
+        R04: 'adapt(reject字串)',
+        R07: 'adapt(固定詞彙reject原樣, 見下方「固定詞彙」)',
+        R12: 'adapt(reject不遮帳號、detail遮帳號)',
+        R11: 'adapt(reject不遮儲存路徑: 本套件未宣告paths, 錯誤自帶path原樣)',
+        A01: 'n/a(本套件不用genDiagFunLog)',
+        A07: 'n/a(本套件不用genDiagFunLog)',
         //wsemi 1.9.33新增之wire案(第209項升版時補): 皆為共用函數層之行為, 本套件之呼叫點不使用其所測之選項
         A11: 'n/a(本套件不直接用genDiagFunLog; getDiag之safeKeys宣告見O15)',
         C14: 'n/a(pg之DatabaseError形態; 本套件未宣告types, 驅動錯誤之errType恆為Error, 見state已知缺口1)',
@@ -397,12 +414,22 @@ describe('逐筆err與其他站點之遮罩(S2、S3、S4)', function() {
     })
 
     for (let [name, o] of Object.entries(ops)) {
-        it(`S3 ${name}: 關閉連線(client.close)reject之外來值於finally內經遮罩(原操作之失敗被其取代, 同修改前之finally語意)`, async function() {
-            let { w, rec } = build({ ...specOf(o.seam, () => new Error('benign')), close: foreign }, { url: URLX })
+        it(`S3 ${name}: 關閉連線(client.close)reject之外來值只交診斷輸出且經遮罩, 不取代原操作之錯誤(R-CLOSE-01)`, async function() {
+            let logs = []
+            let { w, rec } = build({ ...specOf(o.seam, () => new Error('benign')), close: foreign }, { url: URLX, funLog: (label, safe, detail) => logs.push({ label, safe, detail }) })
             let r = await run(w, o.fn)
-            assert.ok(r.has)
-            assert.strictEqual(r.rej.message, 'auth failed *** ***', name)
             assert.strictEqual(rec.closed, 1, name)
+
+            //原操作之錯誤: 整批性者reject, delGfs等以connect失敗者亦為整批性
+            assert.ok(r.has, name)
+            assert.strictEqual(r.rej.message, 'benign', name)
+            assert.deepStrictEqual(r.evs, [[name, 'benign']], name)
+
+            //診斷: 恰一則, 摘要含操作別, 細節經遮罩
+            assert.deepStrictEqual(logs.map((v) => v.label), ['client end failed'], name)
+            assert.strictEqual(logs[0].safe.mode, name)
+            assert.strictEqual(logs[0].safe.errType, 'Error', name)
+            assert.strictEqual(logs[0].detail.message, 'auth failed *** ***', name)
         })
 
         it(`S5 ${name}: new MongoClient同步拋出之外來值(驅動解析連線字串失敗)於try內經批次catch遮罩, reject與error事件一致`, async function() {
@@ -449,6 +476,32 @@ describe('逐筆err與其他站點之遮罩(S2、S3、S4)', function() {
         })
     }
 
+    //清除部分寫入失敗(R-ATOMIC-01): reject為固定詞彙, cause為遮除憑證之原錯誤, 清除之錯誤只交診斷輸出且經遮罩
+    for (let name of ['insert', 'insertBulk']) {
+        it(`S7 ${name}: 清除部分寫入失敗, 固定詞彙不經遮罩, cause與診斷細節之憑證皆遮除`, async function() {
+            let logs = []
+            let errIns = Object.assign(foreign(), { code: 121 })
+            //insertMany, 比照真實驅動於送出前補_id後才失敗
+            let insertMany = (rows) => {
+                rows.forEach((v, k) => {
+                    v._id = v._id || `oid${k}`
+                })
+                return errIns
+            }
+            let { w } = build({ col: { insertMany, deleteMany: () => new Error('remove Pw9xQz7k failed') } }, { url: URLX, funLog: (label, safe, detail) => logs.push({ label, safe, detail }) })
+            let r = await run(w, (w) => w[name]([{ id: 'a1' }, { id: 'a2' }]))
+            assert.ok(r.has, name)
+            assert.strictEqual(r.rej.message, 'can not undo partial insert, some data may remain', name)
+            assert.strictEqual(r.rej.cause.message, 'auth failed *** ***', name)
+            assert.strictEqual(r.rej.cause.code, 121, name)
+            assert.deepStrictEqual(r.evs, [[name, 'can not undo partial insert, some data may remain']], name)
+            assert.strictEqual(logs.length, 1, name)
+            assert.strictEqual(logs[0].label, 'undo partial insert failed', name)
+            assert.deepStrictEqual(logs[0].safe, { mode: name, errType: 'Error' }, name)
+            assert.strictEqual(logs[0].detail.message, 'remove *** failed', name)
+        })
+    }
+
     it('回傳契約: 不含憑證之成功與失敗路徑之resolve內容不受遮罩影響', async function() {
         let { w } = build({}, { url: URLX })
         let r = await run(w, (w) => w.insert([{ id: 'a1', name: 'n' }, { id: 'a2', name: 'n2' }], { returnList: true }))
@@ -488,14 +541,17 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         assert.strictEqual((code.match(/err: getErrMsg\(/g) || []).length, 0)
     })
 
-    it('finally內關閉連線一律closeClient(11處), 無裸client.close()(僅closeClient內1處)', function() {
-        assert.strictEqual((code.match(/await closeClient\(client\)/g) || []).length, 11)
+    it('finally內關閉連線一律closeClient(11處, 各帶自身之操作別), 無裸client.close()(僅closeClient內1處)', function() {
+        let modes = [...code.matchAll(/await closeClient\(client, '(\w+)'\)/g)].map((m) => m[1])
+        assert.deepStrictEqual(modes.sort(), Object.keys(ops).sort())
         assert.strictEqual((code.match(/client\.close\(\)/g) || []).length, 1)
     })
 
-    it('複製使用端輸入一律cloneData(4處: insert、insertBulk、save、del), 無裸cloneDeep(data)(僅cloneData內1處)', function() {
+    it('複製使用端輸入一律cloneData(4處: insert、insertBulk、save、del), 無裸cloneDeep(data)(僅cloneData內1處), 另emitChange內1處複製結果', function() {
         assert.strictEqual((code.match(/data = cloneData\(data\)/g) || []).length, 4)
-        assert.strictEqual((code.match(/cloneDeep\(/g) || []).length, 1)
+        assert.strictEqual((code.match(/cloneDeep\(data\)/g) || []).length, 1)
+        assert.strictEqual((code.match(/cloneDeep\(res\)/g) || []).length, 1)
+        assert.strictEqual((code.match(/cloneDeep\(/g) || []).length, 2)
         //A3: cloneData於複製失敗回傳null(不轉出外來值), 4處呼叫端皆以rejectUnreadable走與頂層不可讀相同之通道
         assert.strictEqual((code.match(/if \(data === null\) \{\s*return rejectUnreadable\('(insert|insertBulk|save|del)', 'data'\)/g) || []).length, 4)
     })
@@ -505,8 +561,10 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         assert.strictEqual((code.match(/find = cvFind\(find\)/g) || []).length, 4)
     })
 
-    it('本套件自身之固定詞彙錯誤以ownErr建立(procPk、procDocs、insertGfs兩處共4處), 除建構期檢核外無裸new Error', function() {
-        assert.strictEqual((code.match(/throw ownErr\(/g) || []).length, 4)
+    it('本套件自身之固定詞彙錯誤以ownErr建立(procPk、procDocs、insertGfs兩處、undoAndThrow共5處), 除建構期檢核外無裸new Error', function() {
+        assert.strictEqual((code.match(/throw ownErr\(/g) || []).length, 5)
+        //cause只於undoAndThrow給予, 且須先經outErr遮除憑證
+        assert.strictEqual((code.match(/, outErr\(errIns\)\)/g) || []).length, 1)
         let raws = [...code.matchAll(/new Error\(/g)].length
         //建構期之同步拋錯為本套件自身之固定詞彙(孤立代理字元之檢核與throwUnreadable各1處, R-ORMSTR-01、R-READABLE-01), 加ownErr內1處共3處
         assert.strictEqual(raws, 3, `new Error僅允許建構期檢核之throw(2處)與ownErr內, 實為${raws}`)
@@ -517,9 +575,10 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         assert.strictEqual((code.match(/client = genClient\(\)/g) || []).length, 11)
     })
 
-    it('diag輸出站點: 只有emitChange、emitError各1處, level皆為\'log\'(舊版為console.log, 維持stdout)', function() {
+    it('diag輸出站點: 只有closeClient、emitChange、emitError、undoAndThrow各1處, level皆為\'log\'(舊版為console.log, 維持stdout)', function() {
         let ms = [...code.matchAll(/\bdiag\(([^\n]*)\)/g)].map((m) => m[0])
-        assert.strictEqual(ms.length, 2, ms.join('\n'))
+        assert.strictEqual(ms.length, 4, ms.join('\n'))
+        assert.deepStrictEqual(ms.map((m) => m.match(/^diag\('([^']+)'/)[1]), ['client end failed', 'change handler threw', 'error handler threw', 'undo partial insert failed'])
         for (let m of ms) {
             assert.ok(/, 'log'\)$/.test(m), m)
         }

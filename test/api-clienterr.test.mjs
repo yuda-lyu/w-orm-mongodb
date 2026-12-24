@@ -192,7 +192,8 @@ describe('api-clienterr', function() {
         it('src attaches an error listener on every GridFS stream and creates MongoClient at one seam', function() {
             let src = fs.readFileSync(pathSrc, 'utf8')
             let count = (s) => src.split(s).length - 1
-            assert.strictEqual(count('openUploadStream('), 1)
+            assert.strictEqual(count('openUploadStream'), 1)
+            assert.strictEqual(count('.openUploadStreamWithId('), 1)
             assert.strictEqual(count('openDownloadStream'), 1)
             assert.strictEqual(count('.openDownloadStreamByName('), 1)
             //上傳: pipe回傳之串流掛error; 下載: 回傳之串流掛error

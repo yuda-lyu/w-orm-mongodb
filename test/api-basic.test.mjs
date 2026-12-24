@@ -3,6 +3,7 @@ import path from 'path'
 import { spawn } from 'child_process'
 import WOrm from '../src/WOrmMongodb.mjs'
 import { genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
+import atomicCases from './lib/api-atomic.mjs'
 
 
 let ctName = 'worm-test-mongodb-basic'
@@ -2056,4 +2057,9 @@ describe('cross process concurrency', function() {
         assert.strict.deepStrictEqual(vget[6], vans[6])
     })
 
+})
+
+
+describe('insert is all or nothing (standalone, by removing what was written)', function() {
+    atomicCases({ kind: 'standalone', getUrl: () => genUrl(ctPort), db: 'atomic' })
 })

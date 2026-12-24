@@ -185,17 +185,6 @@ let hostile = [
             }
         }),
     },
-    {
-        name: 'array Proxy (empty first element) whose getOwnPropertyDescriptor trap throws for [0]',
-        make: () => new Proxy([null], {
-            getOwnPropertyDescriptor(t, k) {
-                if (k === '0') {
-                    throw new Error(TRAP)
-                }
-                return Reflect.getOwnPropertyDescriptor(t, k)
-            }
-        }),
-    },
 ]
 
 //readable, 可讀而型別不符之資料容器(既有: 視為無數據)
@@ -213,6 +202,19 @@ let readable = [
     { name: 'Number wrapper', make: () => new Number(5) }, // eslint-disable-line no-new-wrappers
     { name: 'empty object', make: () => ({}) },
     { name: 'empty array', make: () => [] },
+
+    //[0]以直接讀取判定(同isearr), 不讀其描述子, 故此類陣列為可讀而首個元素為空
+    {
+        name: 'array Proxy (empty first element) whose getOwnPropertyDescriptor trap throws for [0]',
+        make: () => new Proxy([null], {
+            getOwnPropertyDescriptor(t, k) {
+                if (k === '0') {
+                    throw new Error(TRAP)
+                }
+                return Reflect.getOwnPropertyDescriptor(t, k)
+            }
+        }),
+    },
     { name: 'array of one empty element', make: () => [null] },
     { name: 'Map', make: () => new Map([['id', 'a']]) },
     { name: 'Date', make: () => new Date(0) },
@@ -485,11 +487,12 @@ describe('readable', function() {
             })
         }
         for (let c of valReadable) {
-            it(`save: option.autoInsert ${c.name} is not rejected as unreadable (value handling unchanged)`, async function() {
+            it(`save: option.autoInsert ${c.name} is not rejected as unreadable (uses the default true)`, async function() {
                 let cl = genCl()
                 let wo = WOrm(genOpt(cl))
                 let r = await wo.save([{ id: 'a', name: 'n' }], { autoInsert: c.make() })
-                assert.ok(Array.isArray(r) && r.length === 1 && r[0].ok === 1, JSON.stringify(r))
+                assert.deepStrictEqual(r, [{ n: 1, nInserted: 1, nModified: 0, ok: 1 }])
+                assert.deepStrictEqual(await rawIds(cl), ['a'])
                 await dropCl(cl)
             })
         }
@@ -1499,8 +1502,8 @@ describe('readable', function() {
             assert.ok(i >= 0)
             let blk = blockOf(code, i)
             assert.ok(/chkReadable\(data, \{ ownKeys: isobj\(data\), elements: 'first' \}\)/.test(blk))
-            //存取器不由chkReadable呼叫: 陣列[0]由呼叫端自讀(同isearr之讀取)
-            assert.ok(/Reflect\.get\(data, '0'\)/.test(blk))
+            //陣列[0]由chkReadable直接讀取(含存取器, 同isearr), 本套件不自讀
+            assert.ok(!/Reflect/.test(blk))
         })
 
         for (let api of ['selectByPk', 'selectByPkGfs']) {
@@ -1517,9 +1520,9 @@ describe('readable', function() {
             })
         }
 
-        it('chkReadable call inventory (11): isUnreadable 1, insert 2 (option container / returnList), save 2 (option container / autoInsert), insertGfs 1 (u8a), selectByPk 1 and selectByPkGfs 1 (pk), constructor 3 (readKey / autoGenPk / url-db-cl loop)', function() {
+        it('chkReadable call inventory (12): isUnreadable 1, insert 2 (option container / returnList), save 2 (option container / autoInsert), insertGfs 1 (u8a), selectByPk 1 and selectByPkGfs 1 (pk), constructor 4 (readKey / autoGenPk / readMs for the two time limits / url-db-cl loop)', function() {
             let n = (code.match(/chkReadable\(/g) || []).length
-            assert.strictEqual(n, 11, `chkReadable( 應為11處, 實為${n}`)
+            assert.strictEqual(n, 12, `chkReadable( 應為12處, 實為${n}`)
         })
 
         it('the fixed vocabulary is built in one place per channel: mkReadErr (operations, incl. the insertGfs u8a name and the copy stage) and throwUnreadable (constructor)', function() {

@@ -8,6 +8,7 @@ import { spawn } from 'child_process'
 //變異須被至少一個測試殺死(mocha離開碼非0); 回報存活者與未套用者(needle找不到/次數不符), 結果寫 tmp/diagmut/results.json; 離開碼0表示全數殺死
 //新增站點或接縫時於下方muts補對應變異(漏包、誤包固定詞彙、旁路)
 
+/* eslint-disable no-template-curly-in-string -- 變異之錨點為原始碼之文字, 其中之模板字串不求值 */
 
 let ROOT = path.resolve('.')
 let SRC = fs.readFileSync(path.join(ROOT, 'src/WOrmMongodb.mjs'), 'utf8')
@@ -49,7 +50,7 @@ let add = (name, fn) => muts.push({ name, fn })
 FNS.forEach((f, k) => add(`catch-miss-${f}`, (s) => nth(s, 'res = outErr(err)', 'res = err', k + 1)))
 
 //B. 誤包固定詞彙之reject(把本套件自身之固定詞彙錯誤也經diag.err)
-add('outErr-wraps-own', (s) => once(s, 'return ours.has(err) ? err : diag.err(err)', 'return diag.err(err)'))
+add('outErr-wraps-own', (s) => once(s, 'return ours.has(err) ? err : diag.err(markTimeout(err))', 'return diag.err(markTimeout(err))'))
 add('ownErr-not-registered', (s) => once(s, 'ours.add(e)\n        return e', 'return e'))
 add('cvFind-not-registered', (s) => once(s, 'ours.add(err)', 'void err'))
 add('procPk-raw-error', (s) => once(s, 'throw ownErr(`invalid data[${k}].id, autoGenPk is false`)', 'throw new Error(`invalid data[${k}].id, autoGenPk is false`)'))
@@ -63,10 +64,24 @@ add('outMsg-never-mask', (s) => once(s, 'return diag.mask(msg)', 'return msg'))
 ;['save', 'del', 'delGfs'].forEach((f, k) => add(`item-err-raw-${f}`, (s) => nth(s, 'err: outMsg(err)', 'err: getErrMsg(err)', k + 1)))
 
 //D. 關閉連線與複製輸入之站點
-add('closeClient-no-mask', (s) => nth(s, 'throw diag.err(err)', 'throw err', 1))
+//關閉失敗只交診斷輸出(R-CLOSE-01), 遮罩由getDiag之細節擁有; 變異為改回往外拋(遮與未遮各一)、不輸出、摘要不帶操作別
+let CLOSE = 'diag(\'client end failed\', { mode, ...diag.brief(err) }, () => err, \'log\')'
+add('closeClient-rethrow', (s) => once(s, CLOSE, 'throw diag.err(err)'))
+add('closeClient-rethrow-raw', (s) => once(s, CLOSE, 'throw err'))
+add('closeClient-silent', (s) => once(s, CLOSE, 'void err'))
+add('closeClient-brief-removed', (s) => once(s, CLOSE, 'diag(\'client end failed\', { mode }, () => err, \'log\')'))
+add('closeClient-mode-removed', (s) => once(s, CLOSE, 'diag(\'client end failed\', { ...diag.brief(err) }, () => err, \'log\')'))
+add('closeClient-level-error', (s) => once(s, CLOSE, CLOSE.replace('\'log\'', '\'error\'')))
+//清除部分寫入失敗(R-ATOMIC-01): 不輸出、cause未遮罩、固定詞彙未登記、level
+let UNDO = 'diag(\'undo partial insert failed\', { mode, ...diag.brief(err) }, () => err, \'log\')'
+add('undo-silent', (s) => once(s, UNDO, 'void err'))
+add('undo-brief-removed', (s) => once(s, UNDO, 'diag(\'undo partial insert failed\', { mode }, () => err, \'log\')'))
+add('undo-level-error', (s) => once(s, UNDO, UNDO.replace('\'log\'', '\'error\'')))
+add('undo-cause-raw', (s) => once(s, 'some data may remain\', outErr(errIns))', 'some data may remain\', errIns)'))
+add('undo-raw-error', (s) => once(s, 'throw ownErr(\'can not undo partial insert, some data may remain\', outErr(errIns))', 'throw new Error(\'can not undo partial insert, some data may remain\', { cause: outErr(errIns) })'))
 //第557項A3(2026-11-20 oro557d4)起cloneData之複製處拋錯者不轉出外來值(回null, 由呼叫端走固定詞彙), 不再有diag.err之遮罩站點; 變異改為「複製處之外來值原樣往外拋」須被unit-diagwire S4殺死
 add('cloneData-foreign-rethrown', (s) => once(s, 'catch (err) {\n            return null\n        }', 'catch (err) {\n            throw err\n        }'))
-FNS.forEach((f, k) => add(`close-bypass-${f}`, (s) => nth(s, 'await closeClient(client)', 'await client.close()', k + 1)))
+FNS.forEach((f, k) => add(`close-bypass-${f}`, (s) => once(s, `await closeClient(client, '${f}')`, 'await client.close()')))
 ;['insert', 'insertBulk', 'save', 'del'].forEach((f, k) => add(`clone-bypass-${f}`, (s) => nth(s, 'data = cloneData(data)', 'data = cloneDeep(data)', k + 1)))
 
 //E. 宣告
@@ -77,18 +92,19 @@ add('no-safeKeys', (s) => once(s, 'safeKeys: [\'mode\'],\n', ''))
 add('opt-not-passed', (s) => once(s, 'getDiag(opt, {', 'getDiag({}, {'))
 
 //F. level與摘要
-add('level-change-error', (s) => once(s, '() => err, \'log\')', '() => err, \'error\')'))
+let CHANGE = 'diag(\'change handler threw\', { mode, ...diag.brief(err) }, () => err, \'log\')'
+add('level-change-error', (s) => once(s, CHANGE, CHANGE.replace('\'log\'', '\'error\'')))
 add('level-error-error', (s) => once(s, '() => errEmit, \'log\')', '() => errEmit, \'error\')'))
-add('brief-removed-change', (s) => once(s, '{ mode, ...diag.brief(err) }', '{ mode }'))
+add('brief-removed-change', (s) => once(s, CHANGE, CHANGE.replace('{ mode, ...diag.brief(err) }', '{ mode }')))
 add('brief-removed-error', (s) => once(s, '{ mode, ...diag.brief(errEmit) }', '{ mode }'))
 
 //G. 自寫遮罩(不得重寫, 一律經wsemi)
-add('own-mask-in-outErr', (s) => once(s, 'return ours.has(err) ? err : diag.err(err)', 'return ours.has(err) ? err : (err instanceof Error ? Object.assign(err, { message: String(err.message).split(\'Pw9xQz7k\').join(\'***\') }) : err)'))
+add('own-mask-in-outErr', (s) => once(s, 'return ours.has(err) ? err : diag.err(markTimeout(err))', 'return ours.has(err) ? err : (err instanceof Error ? Object.assign(err, { message: String(err.message).split(\'Pw9xQz7k\').join(\'***\') }) : err)'))
 
 
 let args = process.argv.slice(2)
 let sel = muts.filter((m) => args.length === 0 || args.some((a) => m.name.indexOf(a) >= 0))
-let N = 4
+let N = 2 //並行之複本數, 不占滿整機
 
 
 let runOne = (m) => new Promise((resolve) => {

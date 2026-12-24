@@ -2,7 +2,7 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見 `sgud/exp/experience.md`)。藍圖(規則)見 `sgud/rule/rulebook.md`(R-DIAG-01 之細節見 `sgud/rule/rulebook_diag.md`)。
 
-- 套件版本:`package.json` 1.2.80(2026-12-17 mg1207 未改 `version`;發布由使用者/主控負責)。相依:`wsemi` ^1.9.116(診斷輸出與遮罩、字串良構檢核、`chkReadable` 可讀性探針之共用模組;2026-12-17 起另引用 `isstr`、`iseint`、`getErrorMessage`,見下〈R-OPTPURE-01 等四條〉)、`mongodb` ^7.10.0(非自有套件;2026-11-27 第 679 項由 7.9.0 升 7.9.1,見下〈驅動 7.9.1 調適〉;其後由主控升 7.10.0)。
+- 套件版本:`package.json` 1.2.87(發布由使用者或主控負責).相依:`wsemi` ^1.9.126(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
 - 本檔於 2026-10-28(mongo-run01)首次建立;更早之功能現況請以 `sgud/rule/rulebook.md` 之 R-FIND-01、R-ORMSTR-01 與〈破壞性變更紀錄〉為準。
 
 ## 功能現況
@@ -12,12 +12,26 @@
 | 條件(find)系列白名單(`select`、`delAll`、`delAllGfs`、`_findGfs`) | R-FIND-01 | `api-find-whitelist`、`api-find-whitelist-gfs`、`api-basic` | 完成 |
 | 字串良構檢核(主鍵、資料字串值與鍵名、`opt.url/db/cl`)、`new MongoClient` 於 `try` 內 | R-ORMSTR-01 | `api-wellformed`、`api-basic`、`api-gfs`、`api-find-whitelist-gfs` | 完成 |
 | 基本操作、事件(`change`/`error`)、`autoGenPk`、GridFS、跨行程併發 | (README) | `api-basic`、`api-gfs`、`api-insertbulk-rs` | 完成 |
+| `insert`、`insertBulk`、`insertGfs` 全有全無,只略過主鍵已存在者;`delGfs`、`delAllGfs` 遇他方先刪視為未命中 | R-ATOMIC-01 | `unit-insertatomic`、`unit-gfsfail`、`api-basic`、`api-insertbulk-rs`、`api-gfs` | 完成(見下) |
+| 寫入之列須為一般物件(標籤為 `[object Object]` 且沒有可呼叫之 `toBSON`) | R-ROWOBJ-01 | `unit-keyname`、`api-pk-own` | 完成(見下) |
+| 資料頂層之鍵 `_id`、含 `.`、`$` 開頭者拒收 | R-KEYNAME-01 | `unit-keyname`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
+| 時限選項 `connectTimeoutMs`、`queryTimeoutMs`,逾時者補 `code: 'TIMEOUT'` | R-TIMEOUT-01 | `unit-timeout` | 完成(見下) |
+| 關閉連線失敗不改變結果;`change` 事件之 `res` 為複本;`option.autoInsert` 只有 `false` 關閉新增 | R-CLOSE-01、R-EVRES-01、R-READABLE-01 | `unit-closefail`、`unit-resopt`、`unit-diagwire`、`api-readable` | 完成(見下) |
 | **診斷輸出與對外錯誤值之遮罩(遷移至 wsemi 共用模組,mig-mongo)** | R-DIAG-01(依 dspec〈診斷輸出與遮罩〉) | `unit-diagwire`、`unit-diaglog`、`unit-urlerr`、`api-diaglog` | 完成(見下) |
 | **連線於操作空檔被中斷,行程不終止(第 209 項,查證結論:不屬實,`src` 未改)** | R-CLIENTERR-01 | `api-clienterr`(+`test/tools/clientErrScenario.mjs`) | 完成(見下) |
 | **主鍵「未帶」與「給了而不合格」之分界(2026-11-19 omg492i;wsemi 1.9.69 連動修正)**:只有 `undefined`、`null`、`''` 視為未帶(`autoGenPk` 開自動產生/關整批 reject);給了而非字串(數字、布林、物件、陣列、包裝物件、`Symbol`、`BigInt`、`Proxy` 等)一律 `invalid id: not a string`,不補值、不隨 `autoGenPk` 改變 | R-PKGIVEN-01 | `api-pk-given`(247 案;oro557d3 將 `selectByPk`/`selectByPkGfs` 之不可讀 `pk` 兩案由「回 `null`」改為 reject,各拆為 2 入口)、`api-wellformed`(〈String 包裝物件之 id 應 reject〉) | 完成(見下) |
 | **讀取即拋錯(不可讀)之輸入依原失敗通道拒絕,改用 wsemi `chkReadable`(2026-11-20 oro557d、oro557d3,第 557 項)**:6 個收資料容器之入口之 `data`、`insert`/`save` 之 `option` 與 `option.returnList`/`option.autoInsert`、`insertGfs` 之 `u8a`、`selectByPk`/`selectByPkGfs` 之 `pk`、建構 `opt`/`opt.autoGenPk`/`opt.url`/`opt.db`/`opt.cl` 為不可讀者,整批 reject(`error` 事件恰一次)或建構同步 throw,固定詞彙 `invalid <名稱>: must be a readable value`;容器可讀而成員為拋錯之存取器者亦轉固定詞彙(讀取處見帳本);可讀而型別不符者不變(`pk` 為 `5`、包裝物件等仍回 `null`) | R-READABLE-01 | `api-readable`(825 案;含 S9 之 A1~A6 逐代號)、`api-pk-given`(247 案)、`unit-diagwire`(100 案,含 wsemi 1.9.116 語料 wire 案 R28;`new Error(` 計數 3) | 完成(見下;2026-11-20 oro557d4 起複製階段之巢狀不可讀值亦轉固定詞彙,A3、A4) |
 | **主鍵只認自有可列舉之資料屬性(2026-11-20 omg569,第 569 項全族)**:列之 `id` 為繼承(原型鏈上,不論值之型別)或自有不可列舉者視為未帶:`insert`/`insertBulk`/`save` 於 `autoGenPk` 開補新 `id`(`Object.defineProperty` 設為自有可列舉資料屬性)、關整批 reject `invalid data[<k>].id, autoGenPk is false`;`del`/`delGfs` 該筆 `ok:0` `invalid id: not a string`,不刪除庫內同值之列/檔案;`insertGfs` 修前即合規 | R-PKOWN-01 | `api-pk-own`(408 案) | 完成(見下) |
 | **建構子不改寫呼叫端之 `opt`、字串判定用 `isstr`、錯誤訊息用 `getErrorMessage`(空訊息補 `unknown error`)、`writeErrors` 索引用 `iseint`(2026-12-17,mg1207;全庫審計 MG1、MG3、MG4、MG5)**:`url`/`db`/`cl` 之預設值只存區域變數、不寫回 `opt`(凍結之 `{}` 可建構);`typeof … 'string'` 3 處改 `isstr`(語意逐值相同);`getErrMsg` 包 wsemi `getErrorMessage`(永不拋錯);`insert` 之 `writeErrors` 索引改 `iseint(k, { use: 'index' })` 並以轉換值記錄 | R-OPTPURE-01、R-ISSTR-01、R-ERRMSG-01、R-INSERTIDX-01 | `unit-ctoropt`(68 案)、`unit-faultvalue`(94 案)(皆不起容器;偽驅動 `test/tools/fakeMongo.mjs` 新增 `buildRaw`) | 完成(見下) |
+
+### R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01(晚於 1.2.87)
+
+- 規則、站點與盤點指令見 `sgud/rule/rulebook_write.md`;不相容變更見 README〈破壞性變更〉第一節與 `rulebook_breaking.md` 第 8 項.
+- 路徑:去重後 1 筆者單次寫入;2 筆以上於 replica set、分片叢集用交易,於 standalone 以補償(刪除本批已寫入者)達成;GridFS 兩種部署皆以清除達成.補償所依之 `_id` 由本套件於送出前補上,不受連線字串之 `forceServerObjectId` 影響;逐筆錯誤之索引為輸入陣列之位置.
+- 已知缺口(皆為無交易可用或只有用戶端時限之固有限制,README 已寫明):standalone 於補償前他方已看得到該列;行程中途終止、逾時而伺服器較晚完成寫入者可能殘留;交易路徑於伺服器不回應時約 120 秒加 3 倍時限後才落定;每次建立新連線另受驅動之 `connectTimeoutMS` 限制,只能由連線字串設定;`delAll`、`delAllGfs` 不保證全有全無;預設定序不是二進位比對之資料表不支援.
+- 未驗證:真實之分片叢集(只以假伺服器驗路徑判定)、`mongodb+srv` 連線字串、寫入確認(write concern)未達成時之結果.
+- 待主控:w-orm 系列規格之 w-orm-mongodb 一節須更新;時限選項之名稱與預設須與 w-orm-postgresql 一致,該套件改動時本套件跟著改.伺服器端時限(`maxTimeMS`)未做.
+- 連線字串帶 `w=0` 時,除 `insertBulk`(standalone)與 `insertGfs` 恆回報全數寫入外,各操作之計數恆為 0(含 `insert` 之 `returnList` 各筆、`delGfs`、`delAllGfs`).
 
 ### R-OPTPURE-01 等四條(2026-12-17,mg1207)
 
@@ -45,7 +59,7 @@
 
 ### R-READABLE-01 讀取即拋錯(不可讀)之輸入(2026-11-20,oro557d,第 557 項)
 
-- 實作:`src/WOrmMongodb.mjs` 之 `isUnreadable(data)`(`chkReadable(data, { ownKeys: isobj(data), elements: 'first' })` + 陣列 `[0]` 存取器自讀)、`rejectUnreadable(mode, name)`(`error` 事件恰一次、數據參數 `null`,後 reject `ownErr` 固定詞彙)、建構段 `readKey`/`throwUnreadable`;探針只放判斷函數回 `false` 之分支內(6 入口之 `!iseobj(data) && !isearr(data)`、`!isbol(returnList)`、`!isbol(autoInsert)`、`!isbol(autoGenPk)`、`!isu8arr(u8a)`、`selectByPk`/`selectByPkGfs` 之 `!isestr(pk)`、建構 `typeof v === 'string'` 之 else)。站點全集與判準見帳本 R-READABLE-01。
+- 實作:`src/WOrmMongodb.mjs` 之 `isUnreadable(data)`(`chkReadable(data, { ownKeys: isobj(data), elements: 'first' })`;陣列 `[0]` 由 `elements: 'first'` 直接讀取)、`rejectUnreadable(mode, name)`(`error` 事件恰一次、數據參數 `null`,後 reject `ownErr` 固定詞彙)、建構段 `readKey`/`throwUnreadable`;探針只放判斷函數回 `false` 之分支內(6 入口之 `!iseobj(data) && !isearr(data)`、`!isbol(returnList)`、`!isbol(autoInsert)`、`!isbol(autoGenPk)`、`!isu8arr(u8a)`、`selectByPk`/`selectByPkGfs` 之 `!isestr(pk)`、建構 `typeof v === 'string'` 之 else)。站點全集與判準見帳本 R-READABLE-01。
 - 不相容變更(README〈破壞性變更〉、JSDoc、帳本〈破壞性變更紀錄〉第 5 項已同步;`version` 未改):`data` 不可讀由「無數據之正常結果」改 reject;`option`/`opt` 不可讀由原生錯誤(或靜默取預設)改固定詞彙;`u8a` 不可讀訊息加 `: must be a readable value`;`selectByPk`/`selectByPkGfs` 之 `pk` 不可讀由回 `null` 改 reject `invalid pk: must be a readable value`(oro557d3)。
 - oro557d3(2026-11-20 接續,主控裁定):①`selectByPk`/`selectByPkGfs` 之 `pk` 於 `!isestr(pk)` 分支內 `chkReadable(pk)`(預設,只讀標籤),不可讀者 reject `invalid pk: must be a readable value`(`error` 事件恰一次、數據參數 `null`、不連線),可讀而非字串仍 `null`(`src` 另有 `selectByPk`/`selectByPkGfs` 各 1 處新探針,`chkReadable(` 共 11 處);②存取器核對:建構 `opt` 四鍵、`option.returnList`/`option.autoInsert`、長度為 1 之陣列 `[0]` 之讀取處交件時即為固定詞彙,不需改碼,由 S3、S8 釘住;`opt.logDetail`/`opt.funLog` 存取器維持(wsemi `getDiag`);③前一輪(oro557d2)被終止所留之 `rejectIn`/`chkUnreadable`(存取器維持原例外文字,違反規則四第 2 點更正)已整批還原。
 - **oro557d4(2026-11-20,第 557 項全族對齊輪 A1~A6;主控更正規則四第 3 點)**:逐代號實測(探針 724 格,修前 = 本輪開始之工作樹)A1、A2、A5、A6 與頂層之 A4 已合(0 格差異),**A3 不合 → 已改**:①`cloneData` 之 catch 回 `null`(不再 `throw diag.err(err)`),`insert`/`insertBulk`/`save`/`del` 之 `if (data === null) { return rejectUnreadable(<入口>, 'data') }`(4 處);②`insertGfs`:展開(含陣列元素讀取)包 `try` → `mkReadErr('data')`,再 `each(rows)` 掃 `id` 值(`!== undefined/null` 且非字串者 `isUnreadable(id)`)與 `u8a` 值(`chkReadable`)先於逐筆檢核,`u8aOks` 記 `isu8arr` 判定供逐筆檢核沿用(wsemi 1.9.78 以前有效 `u8a` 標籤只讀一次;1.9.79 起以內部槽判定、標籤讀 0 次,「判定一次或兩次」已不可觀察,見帳本 R-READABLE-01 規則句 10);③`delGfs`:`data`/`ids` 之讀取包 `try` → `mkReadErr('data')`,`id` 值不可讀(`chkPk` 回非 `null` 之分支內 `isUnreadable(id)`)整批 reject;④**A4**:`mkReadErr` 登記於 `readErrs`(WeakSet),`emitError` 對其傳 `null`(`insertGfs` 之 `u8a` 不可讀之數據參數由原值改 `null`)。全部走固定詞彙 `invalid data: must be a readable value`、`error` 事件恰一次、不連線、不寫入、不刪除;複製處不分辨原因(原型為 `null` 之 `Date`、50000 層巢狀亦同)。GFS 系只讀實際用到之欄位(`insertGfs`:展開之自有存取器、`id`/`u8a` 之值;`delGfs`:`id`),其餘欄位不被讀取而維持成功;範圍只到複製處(複製之後讀取原型上之存取器所拋者維持外來錯誤診斷出口)。不相容變更(README〈破壞性變更〉、JSDoc、帳本〈破壞性變更紀錄〉第 5 項、R-DIAG-01 S4 已同步;`version` 未改)。
@@ -72,6 +86,12 @@
   6. 下游:凡以含憑證之 reject 做 `===` 身分比較、或依賴 `logDetail` 裸輸出格式者受影響;依賴本套件之 `w-orm-*` 上層(如 w-serv-orm 之 mongo 後端)請留意 reject 副本與單獨帳號不遮。
 
 ## 最近一次驗證
+
+- 2026-12-24 末輪(四項低度補正後之最終樹):全套 `npm test` **6547 passing / 0 failing / 0 pending**(19 分鐘,exit 0).
+
+- 2026-12-24 補正(R-ATOMIC-01 之 `_id` 補上與逐筆錯誤索引、R-ROWOBJ-01、R-KEYNAME-01 之拋錯 `_id`、R-TIMEOUT-01 之整機不回應、wsemi 1.9.126 連動;`version` 未改):只跑受影響之檔,**未跑全套**.單元檔(不需 docker):`unit-insertatomic` 57、`unit-keyname` 102、`unit-timeout` 49、`unit-faultvalue` 98、`unit-gfsfail` 22、`unit-closefail` 22、`unit-resopt` 28、`unit-ctoropt` 68、`unit-diagwire` 102、`unit-diaglog` 24、`unit-urlerr` 922;真伺服器:`api-readable` 823、`api-pk-own` 408、`api-insertbulk-rs` 46、`api-basic` 177、`api-pk-given` 247、`api-wellformed` 2510;皆 0 failing / 0 pending.改前之 `src` 搭新測試:四個單元檔 72 案轉紅;逐項改回之變異 22 項全數轉紅;eslint 對 `src`、`test` 0 錯誤.
+
+- 2026-12-24 初版(R-ATOMIC-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01;`version` 未改):全套 `npm test` **6447 passing / 0 failing / 0 pending**(19 分鐘,exit 0).新增單元檔 6 個(`unit-insertatomic`、`unit-gfsfail`、`unit-keyname`、`unit-timeout`、`unit-closefail`、`unit-resopt`),真伺服器案置於 `test/lib/api-atomic.mjs`、`api-insertbulk-rs`、`api-gfs`.修前紅:標 `red:` 之 159 案於改前 `src` 全數轉紅.機械變異於 624 個候選抽 200 項,首輪殺 191,其餘 9 項中 5 項補案後轉為被殺、4 項為等價;診斷輸出變異 63 項全數殺死;eslint 對 `src`、`test` 全部 0 錯誤.未測:分片叢集只以假伺服器驗路徑判定,未以真叢集驗證.
 
 - 2026-12-17 mg1207(MG1、MG3、MG4、MG5,未發布;`version`、`package.json`、`package-lock.json` 本輪未由本任務改動):全套 `npm test`(`quiet-run --lock`,終版程式)**6211 passing / 0 failing / 0 pending**(16m50s,exit 0;較 2026-11-27 之 6046 增 165 案:新增之 `unit-ctoropt` 68 + `unit-faultvalue` 94 = 162,其餘 3 案之來源〔2026-11-27 之後他檔之增減〕未逐一核對)。修前(`git show HEAD:src/WOrmMongodb.mjs` 複本 + 新測試檔)`unit-ctoropt` 68 案 22 紅/46 綠、`unit-faultvalue` 94 案 56 紅/38 綠,合計 162 案 78 紅/84 綠,修後全綠;5 個單元檔 1208 綠。mutcheck(終版 `src`)`killed 67/73 survived 0 timeout 6`,逾時 6 以 `--bail` 重跑 6/6 被殺,合計 73/73 被殺、0 存活;eslint 對 `src/WOrmMongodb.mjs`、兩個新測試檔 0 錯誤;`private-guard` CLEAN。外審 1 家(`oc-deepseek`,Console 免費檔)3 則皆屬實並已處理(固定詞彙不經遮罩、案數、註解筆誤)。證據在主控任務 `20261217175147` 之 `agent-out/mg1207-修正報告.md`。
 

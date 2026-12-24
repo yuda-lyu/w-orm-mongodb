@@ -181,8 +181,14 @@ describe('unit-faultvalue', function() {
         let ids = ['a', 'b', 'c']
         let rowsOf = () => ids.map((id) => ({ id, name: id }))
 
-        //dup, 重複鍵錯誤: writeErrors之各項(含code)與已插入筆數
-        let dup = (items, nIns) => ({ code: 11000, result: { insertedCount: nIns }, writeErrors: items })
+        //withMsg, 逐筆錯誤補上伺服器之訊息(insert只把主鍵索引id_1之重複鍵視為略過, 由訊息分辨索引, R-ATOMIC-01); 巢狀形{ err }者置於err內
+        let withMsg = (v) => {
+            let errmsg = 'E11000 duplicate key error collection: worm.fake index: id_1 dup key: { id: "x" }'
+            return v.err ? { err: { ...v.err, errmsg } } : { ...v, errmsg }
+        }
+
+        //dup, 重複鍵錯誤: writeErrors之各項(含code、errmsg)與已插入筆數
+        let dup = (items, nIns) => ({ code: 11000, result: { insertedCount: nIns }, writeErrors: items.map(withMsg) })
 
         async function list(err) {
             let { w } = build({ col: { insertMany: () => err } })
@@ -232,6 +238,28 @@ describe('unit-faultvalue', function() {
                 assert.deepStrictEqual(await list(dup(items, 2)), [1, 1, 0])
             })
         }
+
+        //R-ATOMIC-01: 拋出前把逐筆錯誤之索引由送出位置換回輸入位置; 改寫不成(凍結之外來錯誤)或索引無效者不得影響清除與拋出
+        for (let [nm, index, want] of [['index 1 (the third input row)', 1, 2], ['invalid index -1', -1, -1], ['index beyond the rows sent', 9, 9]]) {
+            it(`a real failure with ${nm}: reported as ${want}, both error shapes, the batch is removed`, async function() {
+                for (let nest of [false, true]) {
+                    let v = { code: 121, index, errmsg: 'bad' }
+                    let { w, rec } = build({ col: { insertMany: () => ({ code: 121, message: 'bad', writeErrors: [nest ? { err: v } : v] }) } })
+                    let r = await run(w, (x) => x.insert([{ id: 'a' }, { id: 'a' }, { id: 'b' }]))
+                    let got = r.rej.writeErrors[0]
+                    assert.strictEqual((nest ? got.err : got).index, want)
+                    assert.strictEqual(rec.calls.filter((c) => c[1] === 'deleteMany').length, 1)
+                }
+            })
+        }
+
+        it('a real failure whose error cannot be changed (frozen): the batch is removed and that error is thrown', async function() {
+            let err = Object.freeze({ code: 121, message: 'bad', writeErrors: Object.freeze([Object.freeze({ code: 121, index: 1, errmsg: 'bad' })]) })
+            let { w, rec } = build({ col: { insertMany: () => err } })
+            let r = await run(w, (x) => x.insert([{ id: 'a' }, { id: 'a' }, { id: 'b' }]))
+            assert.strictEqual(r.rej, err)
+            assert.strictEqual(rec.calls.filter((c) => c[1] === 'deleteMany').length, 1)
+        })
 
         //白箱: 非有效索引之值不得被寫成記錄表(kpSkip, 純物件)之鍵; 於Object.prototype暫掛各鍵之set存取器觀察是否被指定(結束必移除)
         //  小數、負數、Infinity等不會改變任何逐筆結果(map僅讀索引鍵), 故只有此法可觀察[不寫入]; 此案不驗索引鍵本身(數字索引鍵掛存取器會干擾陣列之建構)

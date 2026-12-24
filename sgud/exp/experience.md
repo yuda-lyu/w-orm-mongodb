@@ -231,3 +231,33 @@
 - **`state.md` 為 CRLF、其餘 sgud 為 LF**(`git ls-files --eol` 之 `w/crlf`):Edit 工具會保留該檔之換行(改後以 `tr -cd '\r' | wc -c` 與 `tr -cd '\n' | wc -c` 比對相等),不必另寫腳本轉換;勿用 grep 判斷。
 - **外審抓到「固定詞彙被遮罩」(外審 mg1207 第 1 則,已修)**:`outMsg(err) = diag.mask(getErrMsg(err))` 先補固定詞彙 `unknown error`、再整串遮罩,密碼恰為 `error`/`unknown`/`unknown error` 時逐筆 `err` 變成 `unknown ***`/`***`,且與整批 `error` 事件(不經遮罩)不一致,也違反 README 「遮罩固定字串會讓缺口反推密碼」之原則。**我先前在帳本寫「`diag.mask` 對此詞彙無影響」,從未以「密碼與詞彙重疊」之輸入實測**,屬未驗證之斷言。教訓:①凡新增「由本套件自己補上之固定字串」,先問它之後會不會經過遮罩/清洗/截斷之步驟,**順序須為先處理外來文字、再補固定詞彙**;②帳本寫「X 對 Y 無影響」前,以對抗輸入(令 X 之憑證與 Y 之字面重疊)實測;③修法為 `outMsg` 自行取 `getErrorMessage`,空者直接回 `msgUnknown`,非空才 `diag.mask`(`getErrMsg` 只留給不遮罩之 `emitError`)。改 `outMsg` 本體須同步 `diagMutRun` 之變異錨(`return diag.mask(msg)`),該工具非 `npm test` 所跑,漏改不會紅。
 - **「案數」與「紅燈數」不可混寫**:帳本曾寫「R-OPTPURE-01(22 案)」,22 實為修前紅燈數,真實案數為 32(另 10 案為設計上修前即綠之對照),R-ISSTR-01 為 36 而非 46。數字一律以 `mocha --grep "<describe 標題>"` 之 passing 實測,寫入前不憑記憶;外審以逐案閱讀計得 32/36 而抓到。
+
+## 2026-12-24 寫入之全有全無、頂層鍵名、時限、關閉連線、事件之結果(規則 R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01)
+
+### 驅動與伺服器之行為(皆為 `mongodb` 7.10.1 實跑)
+
+- **重複鍵錯誤只能由訊息分辨索引**:伺服器之逐筆寫入錯誤有 `keyPattern`,經驅動轉成 `WriteError` 後不見.訊息之 `collection: <db>.<cl> index: <索引名> ` 在使用者資料之前,故只比對開頭;用「含 `index: id_1`」判定者,資料值恰含該字樣即誤判(測試以此值為案).
+- **主鍵與其他唯一欄位同時衝突時,伺服器只回報先建立之索引**.重送同一列而 `email` 索引先於 `id_1` 建立者,得到的是 `email` 衝突,須以主鍵再查一次.
+- **`ordered: false` 之 `insertMany` 失敗,`message` 與 `code` 取第 1 筆逐筆錯誤**,該筆可能是被略過者;不換掉時呼叫端看到的是無關之 `E11000`.
+- **`insertMany` 逾時者之類別為 `MongoBulkWriteError`**,逾時錯誤在其 `errorResponse`;只看最外層類別會漏補 `code: 'TIMEOUT'`.
+- **`withTransaction` 於伺服器不回應時在 120 秒內反覆重試**.交易路徑之逾時測試不得要求「數秒內落定」;單元檔以 standalone 之假伺服器驗時限,交易路徑列為限制.
+- **驅動以讀取 `doc._id` 決定要不要產生 `_id`,BSON 只送自有可列舉之鍵**.繼承或不可列舉之 `_id` 使「讀得之值」與「庫內之值」不同,以讀得之值補償會刪到別人的列.
+- **單筆過大時驅動於送出前拋錯,其後之列尚未取得 `_id`**.`undefined` 於 `$in` 內被序列化成 `null`,會刪到 `_id` 為 `null` 之列,補償前須濾除.
+- **連線字串帶 `forceServerObjectId=true` 時驅動完全不補 `_id`**,濾除後補償即什麼都不刪而整批殘留,測試仍會看到「有呼叫刪除」以外之一切皆正常.`_id` 由本套件自行補上才成立.
+- **驅動以列之 `toBSON` 回傳值、`Map` 之項目為寫入內容**,與本套件檢核、補 `id` 與 `_id` 之自有欄位不同;`cloneDeep` 對不可列舉之 `toBSON` 會遺失,故複製前與複本上皆須判定.
+- **`writeErrors` 之 `index` 為送出位置**,且 `WriteError` 之 `index` 為 `err.index` 之存取器,改寫須對 `err`.對外之錯誤值經 wsemi 複製後(巢狀逾 5 層者)`writeErrors` 之首筆可能只剩 `{ err }` 而沒有存取器,文件與測試一律讀 `err.index`.
+- **整機不回應時先落定者是驅動之監控,不是 `socketTimeoutMS`**:執行中之指令得 `MongoNetworkError`(`MongoPoolClearedError` 等子類別),其 `cause` 才是 `MongoNetworkTimeoutError`;只看最外層類別會漏補 `code`.預設值時約 40 秒中斷(心跳 10 秒加 `connectTimeoutMS` 30 秒,以十分之一之比例實測).
+- **`serverSelectionTimeoutMS` 小於 500 毫秒時補償必失敗**:斷線後驅動至少隔 500 毫秒才重新探測;實測 400 毫秒留下已寫入者,600 毫秒清除乾淨.
+- **GridFS 之上傳串流一次收到整個檔案時,會同時送出全部 chunk**.其一失敗而拋錯時其餘仍在途,清除之後才寫入者殘留.改為每次只交一塊後,同時在途者至多一塊.
+
+### 測試手法
+
+- **真驅動連自寫之假伺服器(`test/tools/fakeMongod.mjs`)**:以驅動匯出之 `BSON` 解析與回應,可逐指令指定「不回應、回錯誤、於處理前插入他方之動作」,並記錄收到之指令,適合驗「送了哪些指令」「刪除之範圍」「逾時」.交易與撞鍵之真實行為仍須 docker 案證實.
+- **假伺服器須具備之細節**(缺一即出現假紅):`find` 之 `projection`(含 `_id: 0`)、複合唯一索引(chunks 之 `files_id_1_n_1`)、中止交易後只移除該交易自己寫入者(還原成交易前之整份資料者,他方於期間寫入之列一併消失,「忘了帶 session」之缺陷即測不出)、以 `Set` 比對條件(1 萬筆逐筆線性比對會逾時).
+- **替身之 `insertMany` 須比照驅動替每列補上 `_id`**:本套件於補償前濾除沒有 `_id` 之列,替身不補則補償什麼都不刪,案例失去意義.
+- **假伺服器一次回覆逾 17 MB 時須自行指定緩衝**:`BSON.serialize` 之內部緩衝預設約 17 MB,超出即拋錯;該例外若未接住,連線不回應而用戶端懸置至時限.以 `BSON.calculateObjectSize` 算出後給 `minInternalBufferSize`,且處理函數之拒絕一律接住、印出並切斷連線,使錯誤立即現形.
+- **「應 `reject` 而實際 `resolve`」之輔助函數**,組訊息時須容忍 `undefined`(`JSON.stringify(undefined)` 不是字串);寫成 `JSON.stringify(v).slice(…)` 者於 `reject` 當下反而拋 `TypeError`.
+- **已存在而又不合驗證條件之列**:伺服器先檢查驗證條件,單筆與 standalone 多筆得 121;交易路徑先查而不送,故為略過.假伺服器若先檢查唯一索引,會得出相反之結果,此類先後只能以真伺服器為準.
+- **`w=0` 時 `deletedCount` 為 `undefined`**,取計數須給預設 0.
+- **摘要之 `errType` 對驅動錯誤恆為 `Error`**(只列內建類別名),期望值不要寫 `MongoServerError`.
+- **連線池取用位置多一次**:多筆 `insert` 現在先送 `hello` 再送寫入;以「第 n 個指令」注入故障之既有案須重數.
