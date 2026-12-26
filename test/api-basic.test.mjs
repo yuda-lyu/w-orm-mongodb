@@ -4,6 +4,7 @@ import { spawn } from 'child_process'
 import WOrm from '../src/WOrmMongodb.mjs'
 import { genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
 import atomicCases from './lib/api-atomic.mjs'
+import rowInputCases from './lib/api-rowinput.mjs'
 
 
 let ctName = 'worm-test-mongodb-basic'
@@ -2062,4 +2063,9 @@ describe('cross process concurrency', function() {
 
 describe('insert is all or nothing (standalone, by removing what was written)', function() {
     atomicCases({ kind: 'standalone', getUrl: () => genUrl(ctPort), db: 'atomic' })
+})
+
+
+describe('forms of the input rows (standalone)', function() {
+    rowInputCases({ kind: 'standalone', getUrl: () => genUrl(ctPort), db: 'rowinput' })
 })

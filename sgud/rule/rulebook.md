@@ -11,6 +11,7 @@
 | `rulebook_pk.md` | 主鍵之「未帶」與「給了而不合格」、只認自有可列舉之屬性 | R-PKGIVEN-01、R-PKOWN-01 |
 | `rulebook_readable.md` | 讀取即拋錯(不可讀)之輸入 | R-READABLE-01 |
 | `rulebook_write.md` | 寫入之全有全無與補償、列須為一般物件、頂層鍵名、時限、關閉連線失敗、`change` 事件之結果 | R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01 |
+| `rulebook_row.md` | 輸入之列:列以陣列之元素為單位、寫入之 `undefined` 欄視為未給、`[{}]` 為一列、無數據時仍檢核選項、同批同主鍵以最後一筆為準 | R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01、R-SAMEPK-01 |
 | `rulebook_misc.md` | 建構子不改寫 `opt`、字串判定、錯誤訊息、`writeErrors` 索引;診斷輸出之規格來源、宣告與規則句 1~6;連線於操作空檔中斷 | R-OPTPURE-01、R-ISSTR-01、R-ERRMSG-01、R-INSERTIDX-01、R-DIAG-01(規則句)、R-CLIENTERR-01 |
 | `rulebook_diag.md` | 診斷輸出與對外錯誤值遮罩之站點全集、盤點指令、測試、變異、已知限制 | R-DIAG-01(細節) |
 | `rulebook_breaking.md` | 各次不相容變更 | 〈破壞性變更紀錄〉 |

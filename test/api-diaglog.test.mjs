@@ -74,7 +74,7 @@ let getFreePort = () => {
     return new Promise((resolve, reject) => {
         let srv = net.createServer()
         srv.on('error', reject)
-        srv.listen(0, () => {
+        srv.listen(0, '127.0.0.1', () => {
             let port = srv.address().port
             srv.close(() => resolve(port))
         })

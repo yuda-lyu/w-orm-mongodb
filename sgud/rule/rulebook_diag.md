@@ -23,7 +23,7 @@
 
 - `Grep "res = outErr\(err\)" src/` → 11 處;`Grep "res = err\b" src/` → 1 處(`_findGfs` 內)。
 - `Grep "err: outMsg\(err\)" src/` → 3 處;`Grep "err: getErrMsg\(" src/` → 0 處。
-- `Grep "await closeClient\(client, '|client\.close\(\)" src/` → 11 處(各帶自己之操作別)與 1 處(`closeClient` 內);`Grep "data = cloneData\(data\)|cloneDeep\(" src/` → 4 處與 2 處(`cloneData`、`emitChange`)。
+- `Grep "await closeClient\(client, '|client\.close\(\)" src/` → 11 處(各帶自己之操作別)與 1 處(`closeClient` 內);`Grep "data = cloneData\(data\)|cloneDeep\(" src/` → 4 處與 3 處(`cloneData` 2、`emitChange` 1)。
 - `Grep "cvOrmFind\(|find = cvFind\(find\)" src/` → 1 處與 4 處;`Grep "throw ownErr\(|new Error\(" src/`(去註解)→ 5 處與 3 處(建構期 throw 2〔`throwUnreadable`、url/db/cl〕、`ownErr` 內)。
 - `Grep "new MongoClient\(|client = genClient\(\)" src/` → 1 處與 11 處;`Grep "\bdiag\(" src/` → 4 處且皆 `'log'` 結尾(標籤 `change handler threw`、`error handler threw`、`client end failed`、`undo partial insert failed`)。
 - `Grep "console\.|process\.(stdout|stderr)|emitWarning" src/` → 0 處;`src/` 只有 `WOrmMongodb.mjs`;驅動端:`Grep "emitWarning|process\.(stdout|stderr)|console\." node_modules/mongodb/lib`(見 `sgud/exp/experience.md`)。

@@ -2,7 +2,7 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見 `sgud/exp/experience.md`)。藍圖(規則)見 `sgud/rule/rulebook.md`(R-DIAG-01 之細節見 `sgud/rule/rulebook_diag.md`)。
 
-- 套件版本:`package.json` 1.2.87(發布由使用者或主控負責).相依:`wsemi` ^1.9.126(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
+- 套件版本:`package.json` 1.2.89(發布由使用者或主控負責).相依:`wsemi` ^1.9.127(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
 - 本檔於 2026-10-28(mongo-run01)首次建立;更早之功能現況請以 `sgud/rule/rulebook.md` 之 R-FIND-01、R-ORMSTR-01 與〈破壞性變更紀錄〉為準。
 
 ## 功能現況
@@ -15,6 +15,7 @@
 | `insert`、`insertBulk`、`insertGfs` 全有全無,只略過主鍵已存在者;`delGfs`、`delAllGfs` 遇他方先刪視為未命中 | R-ATOMIC-01 | `unit-insertatomic`、`unit-gfsfail`、`api-basic`、`api-insertbulk-rs`、`api-gfs` | 完成(見下) |
 | 寫入之列須為一般物件(標籤為 `[object Object]` 且沒有可呼叫之 `toBSON`) | R-ROWOBJ-01 | `unit-keyname`、`api-pk-own` | 完成(見下) |
 | 資料頂層之鍵 `_id`、含 `.`、`$` 開頭者拒收 | R-KEYNAME-01 | `unit-keyname`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
+| 輸入之列:同一物件於一批內出現多次者各為一列、寫入之 `undefined` 欄視為未給、`[{}]` 為一列、無數據時仍檢核選項、`save` 同批同主鍵以最後一筆為準 | R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01、R-SAMEPK-01 | `unit-rowinput`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
 | 時限選項 `connectTimeoutMs`、`queryTimeoutMs`,逾時者補 `code: 'TIMEOUT'` | R-TIMEOUT-01 | `unit-timeout` | 完成(見下) |
 | 關閉連線失敗不改變結果;`change` 事件之 `res` 為複本;`option.autoInsert` 只有 `false` 關閉新增 | R-CLOSE-01、R-EVRES-01、R-READABLE-01 | `unit-closefail`、`unit-resopt`、`unit-diagwire`、`api-readable` | 完成(見下) |
 | **診斷輸出與對外錯誤值之遮罩(遷移至 wsemi 共用模組,mig-mongo)** | R-DIAG-01(依 dspec〈診斷輸出與遮罩〉) | `unit-diagwire`、`unit-diaglog`、`unit-urlerr`、`api-diaglog` | 完成(見下) |
@@ -24,9 +25,15 @@
 | **主鍵只認自有可列舉之資料屬性(2026-11-20 omg569,第 569 項全族)**:列之 `id` 為繼承(原型鏈上,不論值之型別)或自有不可列舉者視為未帶:`insert`/`insertBulk`/`save` 於 `autoGenPk` 開補新 `id`(`Object.defineProperty` 設為自有可列舉資料屬性)、關整批 reject `invalid data[<k>].id, autoGenPk is false`;`del`/`delGfs` 該筆 `ok:0` `invalid id: not a string`,不刪除庫內同值之列/檔案;`insertGfs` 修前即合規 | R-PKOWN-01 | `api-pk-own`(408 案) | 完成(見下) |
 | **建構子不改寫呼叫端之 `opt`、字串判定用 `isstr`、錯誤訊息用 `getErrorMessage`(空訊息補 `unknown error`)、`writeErrors` 索引用 `iseint`(2026-12-17,mg1207;全庫審計 MG1、MG3、MG4、MG5)**:`url`/`db`/`cl` 之預設值只存區域變數、不寫回 `opt`(凍結之 `{}` 可建構);`typeof … 'string'` 3 處改 `isstr`(語意逐值相同);`getErrMsg` 包 wsemi `getErrorMessage`(永不拋錯);`insert` 之 `writeErrors` 索引改 `iseint(k, { use: 'index' })` 並以轉換值記錄 | R-OPTPURE-01、R-ISSTR-01、R-ERRMSG-01、R-INSERTIDX-01 | `unit-ctoropt`(68 案)、`unit-faultvalue`(94 案)(皆不起容器;偽驅動 `test/tools/fakeMongo.mjs` 新增 `buildRaw`) | 完成(見下) |
 
+### R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01、R-SAMEPK-01(晚於 1.2.88)
+
+- 規則、入口對照與盤點指令見 `sgud/rule/rulebook_row.md`;不相容變更見 README〈破壞性變更〉之「晚於1.2.88」一節與 `rulebook_breaking.md` 第 9 項.
+- 實作:`cloneData` 逐元素各自深拷貝;`hasRows` 集中判定有無數據,六個入口共用;`updateOne` 與 4 處 `insertMany` 明定 `ignoreUndefined: true`;`save` 於選項檢核後才回傳無數據之結果.
+- 舊版已把 `undefined` 存成 `null` 之列不遷移,同一資料表可能兩種並存.
+
 ### R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01(晚於 1.2.87)
 
-- 規則、站點與盤點指令見 `sgud/rule/rulebook_write.md`;不相容變更見 README〈破壞性變更〉第一節與 `rulebook_breaking.md` 第 8 項.
+- 規則、站點與盤點指令見 `sgud/rule/rulebook_write.md`;不相容變更見 README〈破壞性變更〉之「晚於1.2.87」一節與 `rulebook_breaking.md` 第 8 項.
 - 路徑:去重後 1 筆者單次寫入;2 筆以上於 replica set、分片叢集用交易,於 standalone 以補償(刪除本批已寫入者)達成;GridFS 兩種部署皆以清除達成.補償所依之 `_id` 由本套件於送出前補上,不受連線字串之 `forceServerObjectId` 影響;逐筆錯誤之索引為輸入陣列之位置.
 - 已知缺口(皆為無交易可用或只有用戶端時限之固有限制,README 已寫明):standalone 於補償前他方已看得到該列;行程中途終止、逾時而伺服器較晚完成寫入者可能殘留;交易路徑於伺服器不回應時約 120 秒加 3 倍時限後才落定;每次建立新連線另受驅動之 `connectTimeoutMS` 限制,只能由連線字串設定;`delAll`、`delAllGfs` 不保證全有全無;預設定序不是二進位比對之資料表不支援.
 - 未驗證:真實之分片叢集(只以假伺服器驗路徑判定)、`mongodb+srv` 連線字串、寫入確認(write concern)未達成時之結果.
@@ -86,6 +93,11 @@
   6. 下游:凡以含憑證之 reject 做 `===` 身分比較、或依賴 `logDetail` 裸輸出格式者受影響;依賴本套件之 `w-orm-*` 上層(如 w-serv-orm 之 mongo 後端)請留意 reject 副本與單獨帳號不遮。
 
 ## 最近一次驗證
+
+- 2026-12-26 發布前驗證:`npm test` **6792 passing / 0 failing / 0 pending**(13 分鐘,exit 0;wsemi 1.9.127).另以獨立之模型比對真實 mongo:8:`insert`、`save`、`del` 之隨機操作,單機與副本集各 900 組,0 不符;同一程式對 1.2.88 跑 300 組有 304 處不符(鑑別力).
+- 2026-12-26 `insert`、`insertBulk` 之 `undefined` 欄(R-UNDEF-01 擴及三個寫入函數;`version` 未改):整套 23 檔逐檔依序執行 **6792 passing / 0 failing / 0 pending**(較前次增 30 案:`unit-rowinput` 18、真伺服器案 6 × 2 種部署).改前改後對拍小樣本:一般輸入 846 組 0 處不同;含 `undefined` 者 154 組,差異皆只有「值為 `undefined` 之鍵不再存成 `null`」.
+
+- 2026-12-26 輸入之列五條(`version` 未改;wsemi 1.9.127):全套 `npm test` **6762 passing / 0 failing / 0 pending**(以 `--jobs 1` 依序執行,15 分鐘,exit 0;較前次增 215 案:`unit-rowinput` 168、真伺服器案 23 × 2 種部署、`api-readable` 1).同一份程式之前一次執行(預設並行,同時另有大量寫盤之程式)有 1 案失敗:mongod 停頓而驅動之監控逾時中斷連線,`api-pk-own` 單跑 408 案與全套重跑皆綠.改前改後對拍(真 standalone 與 replica set,6426 組)14 組不同,皆為帶 `id` 之同一物件出現兩次者,儲存內容相同,見 `rulebook_breaking.md` 第 9 項.
 
 - 2026-12-24 末輪(四項低度補正後之最終樹):全套 `npm test` **6547 passing / 0 failing / 0 pending**(19 分鐘,exit 0).
 

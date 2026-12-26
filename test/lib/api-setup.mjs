@@ -26,7 +26,7 @@ let getFreePort = () => {
     return new Promise((resolve, reject) => {
         let srv = net.createServer()
         srv.on('error', reject)
-        srv.listen(0, () => {
+        srv.listen(0, '127.0.0.1', () => {
             let port = srv.address().port
             srv.close(() => {
                 resolve(port)
@@ -88,7 +88,7 @@ let probeReadyRs = async (port) => {
     return ok
 }
 
-//runContainer, 創建容器並回傳對外埠
+//runContainer, 創建容器並回傳對外埠, 對外埠只綁127.0.0.1, 不對區網開放
 //對外埠由getFreePort動態取得, 避免與既有MongoDB服務搶27017, 亦避免多測試檔並行時互搶同一埠
 //getFreePort取得之埠於關閉監聽至docker實際綁定之間可能已被他者佔用, 多測試檔並行時尤其容易發生,
 //故綁定失敗即改取新埠重試
@@ -188,7 +188,7 @@ let startContainer = async (ctName) => {
 
         //run
         let ctPort = await runContainer(ctName, (port) => {
-            return ['run', '-d', '--name', ctName, '-e', `MONGO_INITDB_ROOT_USERNAME=${ctUser}`, '-e', `MONGO_INITDB_ROOT_PASSWORD=${ctPassword}`, '-p', `${port}:27017`, ctImage]
+            return ['run', '-d', '--name', ctName, '-e', `MONGO_INITDB_ROOT_USERNAME=${ctUser}`, '-e', `MONGO_INITDB_ROOT_PASSWORD=${ctPassword}`, '-p', `127.0.0.1:${port}:27017`, ctImage]
         })
 
         //waitReady
@@ -215,7 +215,7 @@ let startContainerRs = async (ctName) => {
 
     //run
     let ctPort = await runContainer(ctName, (port) => {
-        return ['run', '-d', '--rm', '--name', ctName, '-p', `${port}:27017`, ctImage, '--replSet', 'rs0', '--bind_ip_all']
+        return ['run', '-d', '--rm', '--name', ctName, '-p', `127.0.0.1:${port}:27017`, ctImage, '--replSet', 'rs0', '--bind_ip_all']
     })
 
     //等待服務可回應, 此時尚未initiate故非PRIMARY

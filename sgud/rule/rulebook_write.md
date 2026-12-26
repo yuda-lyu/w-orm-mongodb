@@ -91,7 +91,7 @@
 4. 判定時拋錯者(`toBSON` 為拋錯之存取器)視為不是一般物件.逐筆各自判定,一筆拋錯不影響其他筆.
 5. 先於補主鍵與其他檢核;`autoGenPk` 為假時,`save` 遇不是一般物件而無 `id` 者亦只該筆 `ok: 0`.
 6. 沒有 `toBSON` 之類別實例照收,只存自有可列舉之欄位.只管各筆本身,欄位之值不受限.
-7. 只有一筆而直接傳入非一般物件(如 `Map`)者,於入口即為「無數據」(R-READABLE-01),不在此列;陣列只有 1 筆而該筆為 `null`、`undefined`、空字串、`NaN`、空陣列者亦同(入口之 `isearr` 判定),兩筆以上者照拒.
+7. 只有一筆而直接傳入非一般物件(如 `Map`)者,於入口即為「無數據」(R-READABLE-01),不在此列;陣列只有 1 筆而該筆為 `null`、`undefined`、空字串、`NaN`、空陣列者亦同(入口之 `isearr` 判定),兩筆以上者照拒.陣列只有 1 筆而該筆為沒有欄位之物件(`[{}]`)者為一列(R-EMPTYROW-01).
 8. `insertGfs` 展開為新物件且只用 `id`、`u8a`,不套;`del`、`delGfs` 只讀 `id`,不套.
 
 **盤點指令**:`isRow\(` 3(定義 1,呼叫 2:`getPres`、`procDoc`);`getPres\(` 4(定義 1,呼叫 3:`insert`、`insertBulk`、`save`);`procDoc\(` 3(定義 1,呼叫 2:`procDocs`、`save`).新增把呼叫端之列交給 `insertMany`、`updateOne` 之入口,須經 `getPres` 與 `procDoc`.
@@ -155,6 +155,6 @@
 
 **規則句**:`emitChange` 於有訂閱者時才發出,並傳 `cloneDeep(res)`:訂閱函數改寫之不得影響回傳值.無訂閱者時不複製(大量列之 `returnList` 省去一次複製).`data` 不複製,屬呼叫端輸入之複本.
 
-**盤點指令**:`cloneDeep\(` 2(`cloneData`、`emitChange`);`ee\.emit\('change'` 1.
+**盤點指令**:`cloneDeep\(` 3(`cloneData` 2、`emitChange` 1);`ee\.emit\('change'` 1.
 
 **對應測試**:`test/unit-resopt.test.mjs`〈change event〉(8 個整批發出之函數與 `save` 逐筆之 `insert` 事件).

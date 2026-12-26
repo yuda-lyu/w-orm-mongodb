@@ -7,9 +7,9 @@ import { genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
 
 //讀取即拋錯(不可讀)之輸入, 規則見sgud/rule/rulebook.md R-READABLE-01
 //規格(主控共同規則二, 第557項; 依dspec〈輸入參數之檢測機制〉V11、V17、V19、V20):
-//  S1 資料容器(data)讀取即拋錯(已撤銷之Proxy、Symbol.toStringTag拋錯、ownKeys陷阱拋錯、陣列[0]或length讀取拋錯等)者, 於判斷函數(iseobj、isearr)回false之分支內以wsemi之chkReadable辨識,
+//  S1 資料容器(data)讀取即拋錯(已撤銷之Proxy、Symbol.toStringTag拋錯、ownKeys陷阱拋錯、陣列[0]或length讀取拋錯等)者, 於判斷函數(hasRows, 即iseobj、isearr)回false之分支內以wsemi之chkReadable辨識,
 //     走該入口之整批失敗通道: error事件恰一次後reject, 訊息固定詞彙invalid data: must be a readable value(不含原例外文字), 不連線、不寫入、不刪除
-//  S2 可讀而型別不符之容器(5、'abc'、null、{}、[]、Map等)維持既有: 視為無數據, 正常結果, 無事件
+//  S2 可讀而型別不符之容器(5、'abc'、null、{}、[]、Map等)維持既有: 視為無數據, 正常結果, 無事件([{}]為一列沒有主鍵之資料, 不在此列, 見unit-rowinput之R-EMPTYROW-01)
 //  S3 選項(insert與save之option、option.returnList、option.autoInsert; 建構opt、opt.autoGenPk、opt.url、opt.db、opt.cl)讀取即拋錯者依各自之失敗通道
 //     (寫入入口: error事件恰一次後reject; 建構: 同步拋錯), 訊息invalid <名稱>: must be a readable value; 可讀而非預期型別者維持既有(K3取預設)
 //  S4 insertGfs之u8a不可讀: invalid data[k].u8a: must be a readable value; 可讀而非Uint8Array(含偽造標籤為Uint8Array之一般物件, wsemi 1.9.79起以內部槽判定)維持invalid data[k].u8a
@@ -1486,16 +1486,38 @@ describe('readable', function() {
         })
 
         for (let e of ENTRIES) {
-            it(`${e.api}: isUnreadable(data) is called only inside the branch where iseobj/isearr returned false, before any copy or connection`, function() {
+            it(`${e.api}: isUnreadable(data) is called only when hasRows (iseobj/isearr) returned false, before any copy or connection`, function() {
                 let body = bodyOf(e.api)
-                let m = body.indexOf('if (!iseobj(data) && !isearr(data))')
+                assert.strictEqual((body.match(/hasRows\(data\)/g) || []).length, 1)
+                assert.strictEqual((body.match(/isUnreadable\(data\)/g) || []).length, 1)
+
+                //save須待option檢核後才回傳無數據之結果(R-EMPTYOPT-01), 故判斷結果存於bRows, 探針以短路置於其後
+                let judge = e.api === 'save' ? 'if (!bRows && isUnreadable(data))' : 'if (!hasRows(data))'
+                let m = body.indexOf(judge)
                 assert.ok(m >= 0, 'judge branch')
                 let blk = blockOf(body, m)
-                assert.strictEqual((body.match(/isUnreadable\(data\)/g) || []).length, 1)
-                assert.ok(blk.indexOf('isUnreadable(data)') >= 0, 'probe must sit inside the false branch')
-                assert.ok(/rejectUnreadable\('/.test(blk))
+                if (e.api === 'save') {
+                    let k = body.indexOf('let bRows = hasRows(data)')
+                    assert.ok(k >= 0 && k < m, 'the judge runs before the probe')
+                }
+                else {
+                    assert.ok(blk.indexOf('isUnreadable(data)') >= 0, 'probe must sit inside the false branch')
+                }
+                assert.ok(blk.indexOf(`rejectUnreadable('${e.api}', 'data')`) >= 0)
+                for (let after of ['cloneData(', 'genClient(']) {
+                    let k = body.indexOf(after)
+                    assert.ok(k < 0 || k > m, `the probe is decided before ${after}`)
+                }
             })
         }
+
+        it('hasRows judges with iseobj / isearr first and does not probe (chkReadable stays in isUnreadable)', function() {
+            let i = code.indexOf('function hasRows(')
+            assert.ok(i >= 0)
+            let blk = blockOf(code, i)
+            assert.ok(/^\{\s*if \(iseobj\(data\) \|\| isearr\(data\)\) \{\s*return true/.test(blk))
+            assert.ok(!/chkReadable|isUnreadable/.test(blk))
+        })
 
         it('isUnreadable probes the own keys (only for [object Object], where iseobj reads them) and the first element (the superset of iseobj / isearr reads)', function() {
             let i = code.indexOf('function isUnreadable(')

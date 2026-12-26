@@ -248,6 +248,23 @@ test()
 
 ## 破壞性變更
 
+### `insert`、`insertBulk`、`save`之`undefined`欄視為未給、`[{}]`為一列、同一物件於一批出現多次者各為一列、無數據時仍檢核選項(晚於1.2.88，`w-orm-*`系列一致)
+
+不保留舊行為，亦不提供相容選項：
+
+| 項目 | 原行為(Before) | 現行為(Now) | 呼叫端須做之事(What to do) |
+|---|---|---|---|
+| `save`既有之列，欄值為`undefined` | 存成`null`，庫內既有之值被清掉 | 視為未給：保留庫內之值，不計入內容是否相同 | 以`undefined`清空欄位者改給`null` |
+| `insert`、`insertBulk`、`save`所新增之列，欄值為`undefined` | 存成`null` | 不存入該鍵 | 需要`null`者明確給`null` |
+| 讀回上述新增之列 | 該欄為`null` | 沒有該欄，取值為`undefined` | 以`=== null`判斷者改用`== null`；以條件查詢者用`{ 欄: null }`，值為`null`與沒有該欄之列皆命中 |
+| 巢狀物件、`Map`內某鍵之值為`undefined`(三個函數) | 該鍵存成`null` | 不存入該鍵。`save`仍以巢狀物件整個取代原欄位，故庫內同名之巢狀鍵不保留；陣列內之`undefined`仍存為`null` | 需要`null`者明確給`null`；`save`須保留原巢狀鍵者先讀出再合併 |
+| 同一物件於一批內出現多次而未帶`id`，如`insert([row, row])` | `insert`只寫入1筆；`insertBulk`整批`reject`；`save`只存成1筆 | 各自補`id`，寫入多筆 | 只要1筆者先行去除重複 |
+| 同一物件既為某一列，又為另一列之欄值 | 該欄值被補上`id`(`insert`、`insertBulk`另有`_id`) | 欄值不變 | 無 |
+| `data`為`[{}]`(陣列只有1筆，該筆為沒有可列舉欄位之物件) | 視為無數據，回`{ n: 0, nInserted: 0, ok: 1 }`或`[]` | 為一列沒有主鍵之資料：`insert`、`insertBulk`、`save`補`id`後寫入(`autoGenPk`為`false`者整批`reject`)；`insertGfs`整批`reject`；`del`、`delGfs`該筆`ok: 0` | 不要寫入空列者先行濾除。不在陣列內之`{}`仍為無數據 |
+| `save`無數據(如`[]`)，而`option`或`option.autoInsert`讀取即拋錯 | 回`[]` | 整批`reject`，同有數據時 | 無 |
+
+舊版已存成`null`之欄不遷移，讀回仍為`null`，故同一資料表可能兩種並存。`save`同批內`id`相同者亦不變，依輸入次序套用，以最後一筆為準。帶`id`之同一物件出現多次者，結果與儲存內容不變，惟`insertBulk`整批`reject`之訊息所指之索引由`_id_`改為`id_1`(`code`仍為`11000`)，`insert`之`change`事件資料內各列之`_id`不再相同。
+
 ### `insert`、`insertGfs`改為全有全無、只收一般物件、拒收三種頂層鍵名、操作皆有時限、關閉連線失敗不改變結果(晚於1.2.87)
 
 目標為：收到`reject`時庫內沒有本批資料，收到成功時被略過者只有主鍵已存在者，伺服器不回應時操作必在時限(含驅動建立新連線之時限，見〈時限〉)內落定。不保留舊行為，亦不提供相容選項：
@@ -306,10 +323,10 @@ test()
 | 項目 | 原行為 | 現行為 |
 |---|---|---|
 | `insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`之`data`為讀取即拋錯者(如已撤銷之`Proxy`) | 與`5`、`'abc'`、`null`一併視為「無數據」，resolve正常結果(`{ n: 0, nInserted: 0, ok: 1 }`或`[]`)，無事件(1.9.68以前之wsemi為reject) | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次(數據參數為`null`)，不連線、不寫入、不刪除 |
-| `data`為可讀而型別不符(`5`、字串、`null`、`undefined`、`{}`、`[]`、`Map`等) | 視為「無數據」，resolve正常結果 | 不變 |
+| `data`為可讀而型別不符(`5`、字串、`null`、`undefined`、`{}`、`[]`、`Map`等) | 視為「無數據」，resolve正常結果 | 不變(`[{}]`不在此列，見〈資料之列〉) |
 | `insert`之`option`、`save`之`option`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯) | `reject`原生錯誤(如`Cannot perform 'get' on a proxy that has been revoked`)，不發`error`事件 | 整批`reject`：`invalid option: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
 | `insert`之`option.returnList`、`save`之`option.autoInsert`為讀取即拋錯者(含拋錯之存取器) | `returnList`被當成非布林而取預設`false`；`autoInsert`原值交給驅動(靜默不插入)；存取器拋錯者`reject`原生錯誤 | 整批`reject`：`invalid option.returnList: must be a readable value`、`invalid option.autoInsert: must be a readable value`，`error`事件恰一次(數據參數為`null`) |
-| `option.returnList`可讀而非布林值(含`Boolean`包裝物件) | 取預設`false` | 不變(`save`之`option.autoInsert`可讀而非布林值者，其後之版本改為取預設`true`，見本章第一節) |
+| `option.returnList`可讀而非布林值(含`Boolean`包裝物件) | 取預設`false` | 不變(`save`之`option.autoInsert`可讀而非布林值者，其後之版本改為取預設`true`，見本章「晚於1.2.87」一節) |
 | `insertGfs`之`u8a`為讀取即拋錯者(值為已撤銷之`Proxy`等) | `invalid data[<k>].u8a` | `invalid data[<k>].u8a: must be a readable value`；`error`事件之數據參數為`null`(可讀而非`Uint8Array`者仍為`invalid data[<k>].u8a`，數據參數不變) |
 | 建構`opt`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯)或其`url`、`db`、`cl`、`autoGenPk`鍵為拋錯之存取器 | 同步`throw`原生錯誤或原例外 | 同步`throw`：`invalid opt: must be a readable value`、`invalid opt.<鍵>: must be a readable value` |
 | 建構`opt.autoGenPk`為讀取即拋錯之值(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 非布林值而取預設`true` | 同步`throw`：`invalid opt.autoGenPk: must be a readable value`(可讀而非布林值仍取預設`true`) |
@@ -479,6 +496,21 @@ delAll(find)        → { n, nDeleted, ok }
 | 個別筆有沒有失敗 | 逐筆之`ok === 0`，訊息取`err` |
 
 `save`之「內容相同」判定基準為**將待儲存物件合併進現值之後，結果與現值相同**，由MongoDB於伺服器端逐欄位比對。故僅給部份欄位且該些欄位值皆與現值相同時，`nModified`亦為`0`。
+
+`save`對未給之欄位：
+
+- **值為`undefined`之欄位視為未給**：庫內之值保留，不寫成`null`，也不計入內容是否相同；新增之列沒有該鍵。要清空欄位者給`null`。
+- 巢狀物件內值為`undefined`之鍵同樣不存入。巢狀物件一律整個取代原欄位，故庫內同名之巢狀鍵不保留，須保留者先讀出再合併。
+- 陣列內之`undefined`存為`null`，以保留其後元素之位置。
+- 同批內`id`相同者依輸入次序逐筆套用，以最後一筆為準；較後者未給之欄位，保留較前者所寫之值。
+
+```alias
+//庫內為 { id: 'a', name: 'peter', value: 1, profile: { role: 'user', age: 20 } }
+await wo.save({ id: 'a', name: undefined, value: 2 })
+// => { id: 'a', name: 'peter', value: 2, profile: { role: 'user', age: 20 } }
+await wo.save({ id: 'a', name: null, profile: { role: 'admin', age: undefined } })
+// => { id: 'a', name: null, value: 2, profile: { role: 'admin' } }
+```
 
 `del`對未帶有效`id`者不送查詢條件，直接回`ok: 0`並附`err`，以免`undefined`經序列化為`null`而誤刪`id`為`null`之數據。
 
@@ -666,6 +698,9 @@ await woOff.insert({ name: 'peter' })                 // => reject: invalid data
 - 沒有`toBSON`之類別實例照常接受，只存其自有可列舉之欄位。
 - 只管各筆本身，欄位之值不受限。
 - `data`本身既不是陣列、標籤也不是`[object Object]`者(如直接傳入一個`Map`)視為無數據，不在此列；陣列只有1筆而該筆為`null`、`undefined`、空字串、`NaN`或空陣列者亦同，回無數據之結果而不拒收。
+- 陣列之每個元素各為一列。同一物件於一批內出現多次而未帶`id`者，各自補`id`而為多列；其中一列同時為另一列之欄值者，該欄值不受影響。
+- `[{}]`為一列沒有主鍵之資料，與較長陣列內之`{}`同樣處置：`autoGenPk`為`true`時補`id`後寫入，為`false`時整批`reject`；`insertGfs`因沒有`u8a`而`reject`，`del`、`delGfs`該筆`ok: 0`。不在陣列內之`{}`為無數據。
+- 欄值為`undefined`者視為未給，不存入該鍵，讀回之列沒有該鍵；巢狀物件與`Map`內者同，陣列內之`undefined`存為`null`以保留位置。`save`既有之列則保留庫內之值(見〈Return values〉)。
 
 ## 資料之鍵名
 

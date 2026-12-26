@@ -42,7 +42,7 @@
    - **`insert` 之 `writeErrors` 索引**(MG5):`returnList:true` 時驅動回之 `writeErrors[k].index`/`err.index` 為數字字串(`'1'`、`' 1 '`、`'1.0'`、`'01'`)者,原被記成不同之鍵而遺漏該筆之標記,現與數字 `1` 等價;小數、負數、`Infinity`、`4294967295` 以上等無效索引不再被記入(輸出不可見之髒資料,無外部可觀察之差異)。
    - **`isstr`**(MG3):無外部可觀察之差異(`isstr` 即 `typeof v === 'string'`)。
    - 不變:各操作之 resolve/reject 內容與事件時機(有效輸入)、`url`/`db`/`cl` 之預設值、`opt` 為 `null`/原始值之錯誤類別、R-ORMSTR-01 之孤立代理字元檢核與訊息。
-8. **2026-12-24 寫入之全有全無、鍵名、時限、關閉連線**(R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01、R-READABLE-01 第 2、3 點;晚於 1.2.87;不保留舊行為;逐項之 Before、Now、What to do 見 README〈破壞性變更〉第一節):
+8. **2026-12-24 寫入之全有全無、鍵名、時限、關閉連線**(R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01、R-READABLE-01 第 2、3 點;晚於 1.2.87;不保留舊行為;逐項之 Before、Now、What to do 見 README〈破壞性變更〉之「晚於1.2.87」一節):
    - `insert` 遇主鍵以外之唯一欄位衝突由「略過而回 `nInserted: 0`、`ok: 1`」改為整批 `reject`(`code: 11000`);多筆而其一失敗由「其餘已寫入」改為本批皆不寫入,錯誤為真正失敗者,其逐筆錯誤之索引為輸入陣列之位置。
    - replica set、分片叢集上 2 筆以上之 `insert` 改用交易,受伺服器之交易時限(預設 60 秒)限制。
    - 連線字串帶 `w=0` 時,`insert` 之 `returnList` 各筆 `nInserted` 由恆為 1 改為恆為 0。
@@ -56,3 +56,9 @@
    - `save` 之 `option.autoInsert` 為可讀而非布林值者,由「不新增而回 `ok: 1`」改為取預設 `true`。
    - 長度為 1 之陣列,其 `[0]` 只有屬性描述子讀不到而值可讀者,由「不可讀而拒收」改為照常處理(wsemi 1.9.126 之 `chkReadable`)。
    - 不變:有效輸入之回傳結構、計數與逐筆順序;主鍵已存在之略過;`insertBulk` 遇主鍵重複整批 `reject` 且訊息為驅動所給;事件之時機與 `data` 引數;條件(find)白名單、主鍵與字串良構之檢核;`save` 之重試與欄位合併;讀取與刪除函數不建索引。
+9. **2026-12-26 輸入之列**(R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01;w-orm 系列統一規格之 2026-12-26 增訂;晚於 1.2.88;不保留舊行為;逐項之 Before、Now、What to do 見 README〈破壞性變更〉之「晚於1.2.88」一節):
+   - `insert`、`insertBulk`、`save` 之值為 `undefined` 之欄由「存成 `null`」改為視為未給:新增之列沒有該鍵,`save` 既有之列保留庫內之值(原被清掉)。讀回新增之列由「該欄為 `null`」變成「沒有該欄」,以 `=== null` 判斷者須改;舊版已存成 `null` 者不遷移。巢狀物件與 `Map` 內之 `undefined` 鍵由存成 `null` 改為不存入;陣列內者仍為 `null`。
+   - 同一物件於一批內出現多次而未帶主鍵者,由「`insert` 只寫入 1 筆、`insertBulk` 整批 `reject`、`save` 只存成 1 筆」改為各自補主鍵而寫入多筆;某列同時為他列之欄值者,該欄值不再被補上 `id`(`insert`、`insertBulk` 另有 `_id`)。帶 `id` 之同一物件出現多次者,儲存內容不變;各列之 `_id` 不再共用,故 `insertBulk` 之重複鍵訊息所指之索引由 `_id_` 改為 `id_1`。
+   - `[{}]` 由「無數據」改為一列沒有主鍵之資料(六個入口)。
+   - `save` 無數據而選項不可讀者,由回 `[]` 改為整批 `reject`。
+   - 不變:陣列內之 `undefined` 存 `null`;其餘無數據之形態;`save` 同批同主鍵依輸入次序套用(R-SAMEPK-01,本即如此)。

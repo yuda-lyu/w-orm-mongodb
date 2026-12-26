@@ -3,12 +3,13 @@ import mongodb from 'mongodb'
 import WOrm from '../src/WOrmMongodb.mjs'
 import { delay, genUrlRs, startContainerRs, stopContainer } from './lib/api-setup.mjs'
 import atomicCases from './lib/api-atomic.mjs'
+import rowInputCases from './lib/api-rowinput.mjs'
 
 
 //insertBulk之全有全無有兩條實作路徑, 依部署而異:
 //具replica set或分片叢集者以交易包覆, standalone無交易可用而以補償動作達成
 //本檔專測交易路徑, 故另起replica set容器; 補償路徑見api-basic.test.mjs之insertBulk
-//2筆以上之insert亦走相同之兩條路徑(R-ATOMIC-01), 兩種部署共用之案見test/lib/api-atomic.mjs
+//2筆以上之insert亦走相同之兩條路徑(R-ATOMIC-01), 兩種部署共用之案見test/lib/api-atomic.mjs(全有全無)與test/lib/api-rowinput.mjs(列之形態)
 
 
 let ctName = 'worm-test-mongodb-rs'
@@ -358,4 +359,9 @@ describe('insert is all or nothing (replica set, by transaction)', function() {
 
     })
 
+})
+
+
+describe('forms of the input rows (replica set)', function() {
+    rowInputCases({ kind: 'replica set', getUrl: () => genUrlRs(ctPort), db: 'rowinput' })
 })
