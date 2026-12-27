@@ -516,9 +516,9 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
     let src = fs.readFileSync('./src/WOrmMongodb.mjs', 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, ''))
     let code = src.join('\n')
 
-    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs', function() {
+    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs與複製用之cloneRows.mjs', function() {
         assert.ok(!fs.existsSync('./src/getDiag.mjs'))
-        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)), ['WOrmMongodb.mjs'])
+        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'cloneRows.mjs'])
         assert.ok(/import getDiag from 'wsemi\/src\/getDiag\.mjs'/.test(code))
         assert.ok(/import getDiagSecrets from 'wsemi\/src\/getDiagSecrets\.mjs'/.test(code))
         assert.ok(!/maskErr|maskText|cpMask|getBriefErr|getOptLog|getSecrets/.test(code), '殘留自寫之遮罩識別字')
@@ -547,12 +547,11 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         assert.strictEqual((code.match(/client\.close\(\)/g) || []).length, 1)
     })
 
-    it('複製使用端輸入一律cloneData(4處: insert、insertBulk、save、del), 無裸cloneDeep(data)(僅cloneData內2處: 陣列逐元素、其餘整個), 另emitChange內1處複製結果', function() {
+    it('複製使用端輸入一律cloneData(4處: insert、insertBulk、save、del), cloneData經cloneRows.mjs複製(位元組值不共用記憶體), 無裸cloneDeep(data), 僅emitChange內1處複製結果', function() {
         assert.strictEqual((code.match(/data = cloneData\(data\)/g) || []).length, 4)
-        assert.strictEqual((code.match(/cloneDeep\(data\)/g) || []).length, 1)
-        assert.strictEqual((code.match(/cloneDeep\(\[v\]\)/g) || []).length, 1)
+        assert.strictEqual((code.match(/cloneRows\(data\)/g) || []).length, 1)
         assert.strictEqual((code.match(/cloneDeep\(res\)/g) || []).length, 1)
-        assert.strictEqual((code.match(/cloneDeep\(/g) || []).length, 3)
+        assert.strictEqual((code.match(/cloneDeep\(/g) || []).length, 1)
         //A3: cloneData於複製失敗回傳null(不轉出外來值), 4處呼叫端皆以rejectUnreadable走與頂層不可讀相同之通道
         assert.strictEqual((code.match(/if \(data === null\) \{\s*return rejectUnreadable\('(insert|insertBulk|save|del)', 'data'\)/g) || []).length, 4)
     })

@@ -106,14 +106,15 @@ let getDim = (mode, op) => {
     return dims[`${mode}/${op}`]
 }
 
-//mkMutant, 以字串置換產生拿掉GridFS串流error監聽之src副本(取代點須恰1次, 否則本測試之變異不成立)
+//mkMutant, 以字串置換產生拿掉GridFS串流error監聽之src副本(取代點須恰1次, 否則本測試之變異不成立); 副本不在src內, 其相對匯入改為絕對位置
 let mkMutant = (name, from, to) => {
     let src = fs.readFileSync(pathSrc, 'utf8')
     let n = src.split(from).length - 1
     assert.strictEqual(n, 1, `${name}: 取代點出現${n}次, 須恰1次(src改動後須同步更新本測試之取代字串)`)
     fs.mkdirSync(dirTmp, { recursive: true })
     let f = `${dirTmp}${name}.mjs`
-    fs.writeFileSync(f, src.replace(from, to))
+    let out = src.replace(from, to).replace(/from '(\.\/[^']+)'/g, (m, p) => `from '${new URL(p, new URL('../src/', import.meta.url)).href}'`)
+    fs.writeFileSync(f, out)
     return f
 }
 

@@ -26,8 +26,9 @@
 3. 作法為逐元素各自深拷貝(`cloneData`):`cloneDeep` 對整個陣列只呼叫一次時,重複出現之物件於複本內仍為同一物件,`procPk`、`setRids` 寫入其一即改到其他.
 4. 各元素以 `cloneDeep([v])[0]` 複製,不用 `cloneDeep(v)`:後者對頂層之函數與 `Error` 回傳空物件,會使 `error` 事件所收之資料與輸入不同.
 5. 以 `Array.isArray` 判定是否逐元素,與 `cloneDeep` 之內部判定相同;標籤偽造為陣列之物件仍整個複製.
+6. **寫入者為呼叫當下之位元組**:`Buffer`、`SharedArrayBuffer` 與 lodash 不複製之型別陣列另行複製(`src/cloneRows.mjs`,與 w-orm-lmdb 同).不得只靠 `cloneDeep`:打包後之 `dist` 內,lodash 得見 `exports` 與 `module` 而改以 `buffer.slice()` 複製 `Buffer`,與原值共用記憶體;呼叫後才改動者會存入改後之值(2026-12-27 修正,晚於 1.2.89).直接使用 `src` 時不共用,故測試須於子行程造出打包後之條件(`test/unit-bufcopy.test.mjs`).`insertGfs` 之 `u8a` 刻意不複製(大量數據之成本),README 載明完成前不得改動.
 
-**盤點指令**:`cloneDeep\(` 3(`cloneData` 2、`emitChange` 1);`data = cloneData\(data\)` 4.新增會寫入呼叫端之列之入口,須經 `cloneData` 或逐筆展開.
+**盤點指令**:`cloneDeep\(` 於 `src/WOrmMongodb.mjs` 1(`emitChange`);`cloneRows\(data\)` 1(`cloneData`);`data = cloneData\(data\)` 4.新增會寫入呼叫端之列之入口,須經 `cloneData` 或逐筆展開.
 
 **變異**:`cloneData` 改回整個複製,32 案轉紅;四個入口逐一改回,`insert` 13、`insertBulk` 12、`save` 8 案轉紅,`del` 為等價(不補主鍵,不改列);`cloneDeep(v)` 1 案轉紅.
 

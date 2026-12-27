@@ -5,6 +5,8 @@
 - 套件版本:`package.json` 1.2.89(發布由使用者或主控負責).相依:`wsemi` ^1.9.127(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
 - 本檔於 2026-10-28(mongo-run01)首次建立;更早之功能現況請以 `sgud/rule/rulebook.md` 之 R-FIND-01、R-ORMSTR-01 與〈破壞性變更紀錄〉為準。
 
+- 2026-12-27(排程第 1687 項,晚於 1.2.89):`insert`、`insertBulk`、`save` 於打包後之 `dist` 亦以呼叫當下之位元組寫入(原與呼叫端共用 `Buffer`,呼叫後改動即存入改後之值);規則 R-ROWUNIT-01 第 6 點,測試 `unit-bufcopy`.全套 `npm test`(經測試鎖)6794 passing / 0 failing(11 分);複製移至 `src/cloneRows.mjs`,原始碼盤點之測試與 `test/tools/diagMutRun.mjs` 已隨之更新.
+
 ## 功能現況
 
 | 功能 | 規則帳本 | 測試檔 | 現況 |

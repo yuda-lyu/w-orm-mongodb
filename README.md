@@ -757,7 +757,7 @@ invalid opt.cl: string contains lone surrogate
 ### 已知限制
 
 - 輸入數據之`id`須為**自有可列舉之資料屬性**，繼承(原型鏈上，如類別之存取器、`Object.create({ id })`)或自有不可列舉者一律視為未帶(`insert`、`insertBulk`、`save`、`insertGfs`於`autoGenPk`為`true`時自動產生、為`false`時`reject`；`del`、`delGfs`該筆`ok: 0`)，見〈破壞性變更〉。MongoDB驅動亦只序列化自有可列舉屬性，一般之資料物件(物件字面值、`JSON.parse`之結果)不受影響。以`Proxy`作為`delGfs`之列(不複製)而僅以`get`陷阱虛擬`id`、目標物件無該自有屬性者，亦視為未帶。
-- `insertGfs`只寫入`id`(檔名)與`u8a`(內容為位元組)，其餘欄位不寫入，故不檢核資料之其他欄位；`u8a`內容不屬字串。
+- `insertGfs`只寫入`id`(檔名)與`u8a`(內容為位元組)，其餘欄位不寫入，故不檢核資料之其他欄位；`u8a`內容不屬字串。`u8a`不另行複製，故於回傳之Promise完成前不得改動其內容；`insert`、`insertBulk`、`save`則以呼叫當下之值寫入。
 - `String`包裝物件(`new String(...)`)作為**資料值**時，其字串值受檢核，但BSON以字元索引存成子文件，成對代理會被拆成孤立碼元，本套件不解包、不改存放形式；實務上資料不會使用`String`包裝物件。
 - 欄位之值帶自訂`toJSON`、`toBSON`等序列化函式者，其輸出不在檢核範圍；整筆資料帶`toBSON`者拒收(見〈資料之列〉)。
 - 資料鍵名含NUL不由本套件檢核(值之NUL亦不檢查)，鍵名含NUL者由MongoDB驅動拒收，其錯誤訊息為驅動所產生，會含鍵名片段；本套件自身之訊息一律不回顯值。

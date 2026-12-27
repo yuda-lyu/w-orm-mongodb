@@ -124,6 +124,7 @@ let runOne = (m) => new Promise((resolve) => {
         resolve({ name: m.name, status: 'NOT-APPLIED', info: 'no change' })
         return
     }
+    fs.copyFileSync(path.join(ROOT, 'src/cloneRows.mjs'), path.join(dir, 'src/cloneRows.mjs'))
     fs.writeFileSync(path.join(dir, 'src/WOrmMongodb.mjs'), out)
     for (let f of TESTS) {
         fs.copyFileSync(path.join(ROOT, 'test', f), path.join(dir, 'test', f))
