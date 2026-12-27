@@ -6,8 +6,8 @@
 
 **規則句**
 
-1. **R-OPTPURE-01**:建構子對呼叫端傳入之 `opt` 只讀不寫(含新增、改寫、刪除鍵與 `defineProperty`)。`url`、`db`、`cl` 之預設值(`mongodb://127.0.0.1:27017`、`worm`、`test`)只存於建構子內之區域變數 `url`/`db`/`cl`,其後一律讀該變數(「檢查之值即使用之值」,同 R-ORMSTR-01)。故:`Object.freeze({})`、封存(`seal`)、不可擴充(`preventExtensions`)、唯讀屬性、僅有 getter 之存取器、無 `set`/`defineProperty`/`deleteProperty` 陷阱之 `Proxy` 皆可建構;同一個 `opt` 可建構多個實例;建構後 `opt` 之鍵與值逐位同建構前;建構失敗(`autoGenPk`、`url`、`db`、`cl` 不可讀或含孤立代理字元)時 `opt` 亦未被寫入。未給或為假值(`undefined`、`null`、`''`、`0`、`false`)者取預設值,**預設值不變**。`opt` 為 `null`/原始值者仍拋原生 `TypeError`(JSDoc 與 `api-readable` S3 所釘):`readKey` 改用 `Reflect.get(opt, key)`,令第一次讀鍵即拋(先前由寫回之賦值拋出;類別同為 `TypeError`,訊息文字不同)。
-2. **R-ISSTR-01**:判定「值是否為原始字串」一律用 wsemi `isstr`(`typeof v === 'string'`,1.9.116 原始碼;`''` 收、`String` 包裝物件與偽造 `Symbol.toStringTag` 之物件不收、永不拋錯),不再手寫 `typeof`。站點全集 5 處:建構之 url/db/cl 檢核(`isstr(v)`,其 else 為不可讀探針)、`insertGfs` 與 `delGfs` 之 `id` 探針(`!isstr(id)`)、`optClient` 之 `url`、`isDupIdx` 之錯誤訊息(後二者 2026-12-24)。語意與原 `typeof` 逐值相同,故行為不變(測試為逐值對照,修前後皆綠)。
+1. **R-OPTPURE-01**:建構子對呼叫端傳入之 `opt` 只讀不寫(含新增、改寫、刪除鍵與 `defineProperty`)。`url`、`db`、`cl` 之預設值(`mongodb://127.0.0.1:27017`、`worm`、`test`)只存於建構子內之區域變數 `url`/`db`/`cl`,其後一律讀該變數(「檢查之值即使用之值」,同 R-ORMSTR-01)。故:`Object.freeze({})`、封存(`seal`)、不可擴充(`preventExtensions`)、唯讀屬性、僅有 getter 之存取器、無 `set`/`defineProperty`/`deleteProperty` 陷阱之 `Proxy` 皆可建構;同一個 `opt` 可建構多個實例;建構後 `opt` 之鍵與值逐位同建構前;建構失敗(`autoGenPk`、`url`、`db`、`cl` 不可讀或含孤立代理字元)時 `opt` 亦未被寫入。未給(`undefined`、`null`)者取預設值,**預設值不變**;給了而無效者與 `opt` 為原始值者拒絕,`opt` 為 `null` 者同未給(R-STOREOPT-01,2026-12-27;原為假值一律取預設、`null` 與原始值拋原生 `TypeError`)。
+2. **R-ISSTR-01**:判定「值是否為原始字串」一律用 wsemi `isstr`(`typeof v === 'string'`,1.9.116 原始碼;`''` 收、`String` 包裝物件與偽造 `Symbol.toStringTag` 之物件不收、永不拋錯),不再手寫 `typeof`。站點全集 3 處:`insertGfs` 與 `delGfs` 之 `id` 探針(`!isstr(id)`)、`isDupIdx` 之錯誤訊息(2026-12-24);建構之 url/db/cl 檢核與 `optClient` 之 `url` 於 2026-12-27 移除,改由 `chkStoreOpt.mjs` 判定(R-STOREOPT-01)。語意與原 `typeof` 逐值相同,故行為不變(測試為逐值對照,修前後皆綠)。
 3. **R-ERRMSG-01**:自外來錯誤值取得訊息文字一律用 wsemi `getErrorMessage`(永不拋錯,恆回字串);原自寫之 `get(err, 'message')` + `isestr` + `String(err)` 於無原型物件(`Object.create(null)`)、`toString` 拋錯之物件上 `String(err)` 會拋 `TypeError`。**空訊息補固定詞彙 `unknown error`**(`getErrMsg(err)` 為包裝:`getErrorMessage(err)` 回 `''` 時回 `unknown error`;函式名保留,因 `unit-diagwire` 之原始碼掃描、`diagMutRun` 之變異與 `api-readable` 之盤點皆以名稱為錨):`ok:0` 之逐筆 `err`(`save`、`del`、`delGfs`)與 `error` 事件之訊息參數不得為空字串;同級套件(w-orm-level、w-orm-lowdb、w-orm-postgresql)用同一詞彙。拋出之值的**非空訊息**仍經 `diag.mask`(`outMsg`)遮除憑證;**補上之固定詞彙 `unknown error` 為本套件自身之詞彙,不經遮罩**(`outMsg` 先取 `getErrorMessage(err)`,為 `''` 者直接回 `msgUnknown`,否則才 `diag.mask`;不得寫成 `diag.mask(getErrMsg(err))`:對固定字串挖空會讓缺口反推短密碼,如密碼恰為 `error` 時逐筆 `err` 變成 `unknown ***`、密碼為 `unknown error` 時變成 `***`,且與整批 `error` 事件〔`emitError` 本即不經遮罩〕不一致;2026-12-17 外審 mg1207 第 1 則,已修)。`emitError` 之 try/catch 保留,但 `getErrMsg` 不再拋錯,故不再有「事件靜默丟失並記 `error handler threw`」之路徑。
 4. **R-INSERTIDX-01**:`insert` 於無交易之路徑(`_insertByUndo`)自驅動之 `writeErrors` 取得「該批第幾筆失敗」之索引,以 wsemi `iseint(k, { use: 'index' })` 判定(0 收;小數、負數、`Infinity`、BigInt、`4294967295` 以上、十六進位字串、包裝物件、非數字字串不收),**以轉換值記錄**(`Number(k)`;`iseint` 之契約為先判定再用 `Number(v)`;2026-12-24 起無效者記為 `null`:主鍵已存在者照舊略過且不標記任何列,其他重複鍵錯誤無從以主鍵查證而依失敗處理),故 `' 1 '`、`'1.0'`、`'01'` 與 `1` 等價記到第 1 筆。原 `isnum(k)` 讓小數、負數、`Infinity`、數字字串原樣成為 `kpSkip` 之鍵(可觀察之後果:數字字串被記成不同之鍵而遺漏該筆;無效鍵為不可見之髒資料)。
 
@@ -17,7 +17,7 @@
 |---|---|---|---|
 | R-OPTPURE-01 | `^[^*/]*\bopt(\.\w+\|\[[^\]]+\])\s*=[^=]`(程式碼中對 `opt` 之屬性賦值) | 0 | 3 → 0 |
 | R-OPTPURE-01 | `\bopt\.(url\|db\|cl)\b` | 只命中 JSDoc 與註解 | 8 處,皆 JSDoc/註解 |
-| R-ISSTR-01 | `\bisstr\(`;`typeof \w+ [!=]== 'string'` | 5;0 | 修前 `typeof` 3 處(建構 `v`、`insertGfs` 與 `delGfs` 之 `id`)→ `isstr(` 3 處(行 146、1881、2198)、`typeof … 'string'` 0 |
+| R-ISSTR-01 | `\bisstr\(`;`typeof \w+ [!=]== 'string'` | 3;0(2026-12-27 起,原 5;0) | 修前 `typeof` 3 處(建構 `v`、`insertGfs` 與 `delGfs` 之 `id`)→ `isstr(` 3 處(行 146、1881、2198)、`typeof … 'string'` 0 |
 | R-ERRMSG-01 | `\bgetErrorMessage\(`;`String\(err\)`;`getErrMsg\(`;`\bmsgUnknown\b`;`diag\.mask\(` | 2;0;定義 1 + 呼叫 1(`emitError`);4(註解 1 + 定義 1 + 回傳 2);2(註解 1 + `outMsg` 內 1,其引數為已排除空訊息之 `msg`) | 2026-12-17 實跑依序 2(`outMsg` 行 218、`getErrMsg` 行 308);0;定義 1(行 307)+ `emitError` 1(行 352);4(行 170 註解、171、220、310);2(行 216 註解、行 222) |
 | R-INSERTIDX-01 | `\biseint\(`;`\bisnum\(` | 2(`_insertByUndo`;另 1 為 `readMs`,R-TIMEOUT-01);0 | 修後 1(行 994);0(`import` 亦已移除) |
 
@@ -97,3 +97,20 @@
 1. 注入點為驅動內部檔(`lib/cmap/connection_pool.js` 之 `checkOut`、`lib/cmap/connection.js` 之 `command`),僅於子行程內修補;驅動升版移位時子行程以離開碼 4 回報而使測試失敗,須改接縫而非放寬。
 2. 未涵蓋:伺服端永久不可用(`opt.connectTimeoutMs`,預設 30 秒後 reject)、整機凍結(無 socket 事件,由驅動心跳逾時落定)、連線正常而指令不回應(由 `opt.queryTimeoutMs` 落定,R-TIMEOUT-01,`unit-timeout`)、TLS/代理(`proxyHost`)連線;這些路徑之 socket `error` 同樣由 `Connection` 自掛。
 3. 伺服端全域動作之情境(`killAllSessions`、`docker restart`)只在探測期以序列方式實測,未納入 `api-clienterr`(會波及同容器上並行之子行程);其結果與重現法見 `sgud/exp/experience.md`。
+
+## R-STOREOPT-01 決定儲存位置之設定給了而無效者,建構時拒絕,不改用預設(2026-12-27;統一規格 T14)
+
+- **狀態**:已套(2026-12-27,ob1681,第 1681 項;晚於 1.2.90)。
+- **成因**:`opt.url`、`opt.db`、`opt.cl` 為空字串等假值時原改用預設,資料寫進預設之資料表而沒有任何提示(常見於環境變數已設而內容為空);其他非字串者建構成功,於各操作時才失敗。
+- **規則句**
+  1. **未給**:`opt` 與三鍵為 `undefined`、`null` 者取預設(`mongodb://127.0.0.1:27017`、`worm`、`test`)。
+  2. **三鍵無效**:給了而不是有內容之字串者(空字串、數字、布林、包裝物件、物件、陣列、函數等)拋 `invalid opt.<鍵>: must be a non-empty string`。只有空白之字串照收。
+  3. **`opt` 無效**:給了而不是物件者拋 `invalid opt: must be an object`。類別實例、無原型物件、模組命名空間、自訂標籤之物件與 `Proxy` 照收,繼承之鍵照讀;陣列、函數、`Map`、`Date`、包裝物件等內建型別不收。
+  4. **時機與訊息**:建構時同步拋 `Error`,先於建立 `MongoClient` 與任何連線;固定詞彙,不回顯輸入值。不可讀者(R-READABLE-01)、含孤立代理者(R-ORMSTR-01)之訊息不變。
+  5. **每鍵只讀一次**:`readKey` 讀得之值即檢核之值與使用之值。`opt` 之 `Symbol.toStringTag` 由 `chkOpt` 讀一次以判定是否為物件,先於各鍵;可讀性探針不讀有效之 `opt`(`api-readable` S5)。
+  6. **不套以點結尾之規則**(T14〈不同之名稱不得落到同一處〉):三鍵為連線字串、資料庫名與資料表名,不組成檔案路徑。`getLoc` 之第 4 引數給 `() => null`。
+  7. **不適用**:`autoGenPk`、逾時二項、`logDetail`、`funLog` 等不決定儲存位置之鍵,可讀而型別不符者仍忽略並用預設。
+  8. **不可並用之資料表名稱**(只載明,不檢):GridFS 函數之檔案存於 `<cl>.files` 與 `<cl>.chunks`,故同一資料庫內不可同時使用 `cl: 'a'` 之檔案儲存與 `cl: 'a.files'`、`cl: 'a.chunks'` 之一般資料表。既有資料可能已用此類名稱,故不拒絕;載於 README〈Example for GridFS〉與 JSDoc `opt.cl`。
+- **單一擁有者**:`src/chkStoreOpt.mjs` 之 `chkOpt`、`getLoc`,與測試案例表 `test/tools/storeOptCases.mjs` 於 w-orm-lmdb、w-orm-level、w-orm-lowdb、w-orm-mongodb、w-orm-postgresql、w-orm-reladb 檔名與內容相同,改其一須各套件同步。
+- **盤點指令**:①Grep `src/WOrmMongodb.mjs` 搜 `chkOpt\(|getLoc\(`,預期 `chkOpt(` 1 處且先於各鍵之讀取,`getLoc(` 3 處;②共用之二檔與他套件以 `sha1sum` 比對相同。
+- **測試**:`unit-storeopt`(120 案:三鍵 × 無效值 15 種、`opt` 35 種、`null`、未給、照收之 `opt` 形式、名稱 24 種、每鍵讀取次數、多鍵次序;每一拒絕案同時斷言沒有建立 `MongoClient`、沒有連線),修前紅 81 案,其餘 39 案為前後皆綠之對照;`unit-ctoropt`、`api-readable` 之相關案依本規則改寫。

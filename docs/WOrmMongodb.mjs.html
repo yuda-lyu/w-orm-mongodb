@@ -78,6 +78,7 @@ import isstr from 'wsemi/src/isstr.mjs'
 import isu8arr from 'wsemi/src/isu8arr.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
 import cloneRows from './cloneRows.mjs'
+import { chkOpt, getLoc } from './chkStoreOpt.mjs'
 
 
 /**
@@ -115,7 +116,10 @@ import cloneRows from './cloneRows.mjs'
  * 資料頂層之鍵名(R-KEYNAME-01)：insert、insertBulk、save之資料頂層不得有_id(資料庫內部欄位，含繼承、不可列舉者)、含點號或以$開頭之鍵，insert與insertBulk整批reject且不連線，save該筆ok為0；
  * 訊息為固定詞彙，不寫出鍵名。巢狀物件內之鍵不限。
  *
- * 建構子不改寫呼叫端傳入之opt(R-OPTPURE-01)：opt.url、opt.db、opt.cl未給或為假值時之預設值只存於實例內部，不寫回opt；凍結、不可擴充或屬性不可寫之opt亦可建構，建構失敗(throw)時opt亦維持原狀。
+ * 決定儲存位置之設定(R-STOREOPT-01，w-orm系列一致)：opt.url、opt.db、opt.cl給了而不是有內容之字串者(空字串、數字、包裝物件等)，建構時同步throw invalid opt.&lt;名>: must be a non-empty string，
+ * opt給了而不是物件者(字串、陣列、Map、函數等)為invalid opt: must be an object，不改用預設，否則資料會寫進沒有人指定之資料庫；undefined與null為未給，取預設。皆先於建立MongoClient，不回顯輸入值。
+ *
+ * 建構子不改寫呼叫端傳入之opt(R-OPTPURE-01)：opt.url、opt.db、opt.cl未給時之預設值只存於實例內部，不寫回opt；凍結、不可擴充或屬性不可寫之opt亦可建構，建構失敗(throw)時opt亦維持原狀。
  *
  * 讀取即拋錯之輸入(R-READABLE-01，w-orm系列一致)：呼叫端給的資料容器(data)、選項(option、opt)、主鍵(selectByPk、selectByPkGfs之pk)若讀取即拋錯(已撤銷之Proxy、Symbol.toStringTag或陷阱拋錯之物件、陣列length或[0]之讀取拋錯、拋錯之存取器)，
  * 與[可讀而型別不符]分開處理(由wsemi之chkReadable辨識，且僅於判斷函數回false之分支內才探針，有效輸入不多讀)：
@@ -129,8 +133,8 @@ import cloneRows from './cloneRows.mjs'
  * 複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
  * insertGfs、delGfs之id為不可讀之值者(非自有存取器，如已撤銷之Proxy)亦同(不再為invalid id: not a string)。範圍只到複製處為止：複製之後讀取原型上之存取器、繼承之存取器等所拋者仍為外來錯誤(經outErr遮除憑證)，不在此列。
  * 入口階段之不可讀拒絕之error事件，數據參數一律為null；其後之整批拒絕與逐筆失敗之數據參數不變。
- * 可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設，opt.url、opt.db、opt.cl非字串不檢核；
- * opt為null等原始值仍原樣拋出原生TypeError。select、delAll、delAllGfs之find不可讀者依條件(find)白名單以invalid find整批reject。
+ * 可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設；opt、opt.url、opt.db、opt.cl者見上方決定儲存位置之設定。
+ * select、delAll、delAllGfs之find不可讀者依條件(find)白名單以invalid find整批reject。
  * 詳見README之破壞性變更。
  *
  * 診斷輸出(R-DIAG-01)：本套件只於不影響操作結果之失敗時自行輸出：change與error事件之訂閱函數拋錯、關閉連線失敗，以及清除部分寫入失敗(操作以固定詞彙reject，此處補記清除之錯誤)。遮罩與輸出由wsemi之getDiag單一擁有，
@@ -156,10 +160,10 @@ import cloneRows from './cloneRows.mjs'
  * 關閉連線失敗不改變操作之結果(R-CLOSE-01)：已成功者照常resolve，已失敗者以原錯誤reject；關閉之錯誤只交診斷輸出(標籤client end failed)。
  *
  * @class
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.url='mongodb://127.0.0.1:27017'] 輸入連接資料庫字串，預設'mongodb://127.0.0.1:27017'
- * @param {String} [opt.db='worm'] 輸入使用資料庫名稱字串，預設'worm'
- * @param {String} [opt.cl='test'] 輸入使用資料表名稱字串，預設'test'
+ * @param {Object} [opt={}] 輸入設定物件，undefined與null為未給，給了而不是物件者建構時同步throw invalid opt: must be an object，預設{}
+ * @param {String} [opt.url='mongodb://127.0.0.1:27017'] 輸入連接資料庫字串，undefined與null為未給，給了而不是有內容之字串者建構時同步throw invalid opt.url: must be a non-empty string，預設'mongodb://127.0.0.1:27017'
+ * @param {String} [opt.db='worm'] 輸入使用資料庫名稱字串，undefined與null為未給，給了而不是有內容之字串者建構時同步throw invalid opt.db: must be a non-empty string，預設'worm'
+ * @param {String} [opt.cl='test'] 輸入使用資料表名稱字串，undefined與null為未給，給了而不是有內容之字串者建構時同步throw invalid opt.cl: must be a non-empty string。GridFS函數之檔案存於&lt;cl>.files與&lt;cl>.chunks兩個資料表，故同一資料庫內不可同時使用cl為'a'之檔案儲存與cl為'a.files'、'a.chunks'之一般資料表。預設'test'
  * @param {Boolean} [opt.autoGenPk=true] 輸入是否於輸入未帶主鍵(id為undefined、null、鍵不存在或空字串)時自動產生主鍵值，預設true；給了而不合格之id(如非字串)不論本設定一律拒絕而不補值。可讀而非布林值忽略並用預設，讀取即拋錯(已撤銷之Proxy、拋錯之存取器等)者建構時同步throw invalid opt.autoGenPk: must be a readable value。為false時主鍵須由呼叫端自備，屬依賴注入之定位，主鍵之唯一性、格式與是否與既有資料衝突皆由呼叫端自負。本設定為建構層設定，不得於insert與save之option逐次覆寫
  * @param {Integer} [opt.connectTimeoutMs=30000] 輸入等到可用伺服器之上限毫秒數，預設30000，不宜低於1000；未給時沿用連線字串之serverSelectionTimeoutMS。可讀而無效者忽略並視為未給，讀取即拋錯者建構時同步throw
  * @param {Integer} [opt.queryTimeoutMs=300000] 輸入單一指令等待伺服器回應之上限毫秒數，預設300000；未給時沿用連線字串之socketTimeoutMS。建索引或刪除大量數據會超過者須調大。可讀而無效者忽略並視為未給，讀取即拋錯者建構時同步throw
@@ -176,18 +180,19 @@ function WOrmMongodb(opt = {}) {
     }
 
 
-    //readKey, 讀取opt之鍵: opt為已撤銷之Proxy、陷阱拋錯者(opt本身不可讀)或該鍵為拋錯之存取器(該鍵不可讀)依throwUnreadable拋錯;
-    //opt為null等原始值屬可讀而型別不符, 維持既有行為(原樣拋出原生錯誤, 不改寫);
-    //以Reflect.get取值(對物件與opt[key]相同, 含存取器與Proxy之get陷阱), 對原始值(null、數字、字串等)於此即拋原生TypeError,
-    //不再依賴[寫回預設值時才拋](建構子不寫回呼叫端之opt, R-OPTPURE-01)
+    //opt本身給了而不是物件者拒絕(R-STOREOPT-01), 先於讀取其任何鍵; null同undefined, 為未給
+    chkOpt(opt)
+    if (opt === null) {
+        opt = {}
+    }
+
+
+    //readKey, 讀取opt之鍵: opt為已撤銷之Proxy、陷阱拋錯者(opt本身不可讀)或該鍵為拋錯之存取器(該鍵不可讀)依throwUnreadable拋錯
     function readKey(key) {
         try {
-            return Reflect.get(opt, key)
+            return opt[key]
         }
         catch (err) {
-            if (opt === null || (typeof opt !== 'object' &amp;&amp; typeof opt !== 'function')) {
-                throw err
-            }
             if (chkReadable(opt) !== '') {
                 throwUnreadable('opt')
             }
@@ -196,12 +201,11 @@ function WOrmMongodb(opt = {}) {
     }
 
 
-    //url, db, cl, 建構時取值(各鍵只讀一次), 未給或為假值(undefined、null、空字串、0、false等)者取預設值;
-    //預設值只存於此區域變數, 不寫回呼叫端之opt(opt為呼叫端所有, 可為凍結、不可擴充或屬性不可寫之物件, 且建構失敗時亦不得留下預設值, R-OPTPURE-01),
-    //其後一律使用此處之值(檢查之值即使用之值), 建構後改動opt不影響本實例
-    let url = readKey('url') || 'mongodb://127.0.0.1:27017'
-    let db = readKey('db') || 'worm'
-    let cl = readKey('cl') || 'test'
+    //url, db, cl, 建構時取值(各鍵只讀一次), 其檢核與預設值於下方, 其後一律使用此處之值(檢查之值即使用之值), 建構後改動opt不影響本實例;
+    //預設值只存於此區域變數, 不寫回呼叫端之opt(opt為呼叫端所有, 可為凍結、不可擴充或屬性不可寫之物件, 且建構失敗時亦不得留下預設值, R-OPTPURE-01)
+    let url = readKey('url')
+    let db = readKey('db')
+    let cl = readKey('cl')
 
 
     //autoGenPk, 預設開啟, 為false時主鍵一律由呼叫端自備, 套件不產生亦不補救
@@ -235,19 +239,11 @@ function WOrmMongodb(opt = {}) {
     let queryTimeoutMs = readMs('queryTimeoutMs')
 
 
-    //check url, db, cl, 檢核上列已取得之值(不再讀opt)
-    //孤立代理字元於BSON會被改寫為U+FFFD, 使兩個不同名稱共用同一資料表, 故不合格者於建構時往外拋; 僅檢核原始字串(wsemi之isstr, 包裝物件不收), 其餘型別維持既有行為(不可讀者除外, 依throwUnreadable拋錯)
-    each({ url, db, cl }, function(v, name) {
-        if (isstr(v)) {
-            let r = chkOrmStr(v, { nul: false })
-            if (r !== null) {
-                throw new Error(`invalid opt.${name}: ${r}`)
-            }
-        }
-        else if (chkReadable(v) !== '') {
-            throwUnreadable(`opt.${name}`)
-        }
-    })
+    //check url, db, cl, 檢核上列已取得之值(不再讀opt), 未給者(undefined、null)取預設值; 給了而不是有內容之字串者拒絕, 不改用預設(R-STOREOPT-01)
+    //孤立代理字元於BSON會被改寫為U+FFFD, 使兩個不同名稱共用同一資料表, 故不合格者於建構時往外拋; 三者皆不組成路徑, 不套以點結尾之檢核
+    url = getLoc('url', url, 'mongodb://127.0.0.1:27017', () => null)
+    db = getLoc('db', db, 'worm', () => null)
+    cl = getLoc('cl', cl, 'test', () => null)
 
 
     //optClient, 交給驅動之時限(R-TIMEOUT-01), 驅動以選項蓋過連線字串之同名參數, 故優先序為: 選項之有效值 > 連線字串之參數 > 預設;
@@ -260,7 +256,7 @@ function WOrmMongodb(opt = {}) {
     if (queryTimeoutMs !== null) {
         optClient.socketTimeoutMS = queryTimeoutMs
     }
-    else if (!isstr(url) || !/[?&amp;]socketTimeoutMS=/i.test(url)) {
+    else if (!/[?&amp;]socketTimeoutMS=/i.test(url)) {
         optClient.socketTimeoutMS = 300000
     }
 
@@ -3023,7 +3019,7 @@ export default WOrmMongodb
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 13:27:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 22:29:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

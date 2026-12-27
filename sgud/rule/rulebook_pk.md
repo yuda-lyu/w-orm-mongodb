@@ -38,7 +38,7 @@
 | `isestr(message)`(`getErrMsg`;2026-12-17 起改 wsemi `getErrorMessage`) | 否(外來錯誤之 `message`) | `message` 為 `String` 包裝物件者改走 `String(err)` | **2026-12-17 已改(R-ERRMSG-01)**:`getErrMsg` 不再自寫(`get(err, 'message')` + `isestr` + `String(err)`,後者遇無原型物件拋 `TypeError`),取得訊息改 wsemi `getErrorMessage`(永不拋),空訊息補固定詞彙 `unknown error` |
 | `isestr(get(hello, 'setName'))`、`isestr(msgBad)` ×3、`isearr(writeErrors)`、`iseobj(v)`(`selectByPk` 讀回)、`isbol(_canUseTx)` | 否(驅動回應、內部旗標) | 無 | 不適用 |
 | `isnum(k)`(`insert` 之 `writeErrors` 內 `index`;2026-12-17 起改 `iseint(k, { use: 'index' })`) | 否(驅動回應) | `isnum` 收小數、負數、`Infinity`、數字字串,記入 `kpSkip` | **2026-12-17 已改(R-INSERTIDX-01)**:只記有效陣列索引,以轉換值記錄 |
-| 建構 `typeof v === 'string'`(`opt.url/db/cl`;2026-12-17 起改 `isstr(v)`)、`typeof id !== 'string'`(`insertGfs`/`delGfs` 之 `id` 探針,同改 `!isstr(id)`)、`save` 之 `option.autoInsert` | 是 | 無(`isstr` 即 `typeof v === 'string'`,wsemi 1.9.116 原始碼) | 2026-12-17 已改(R-ISSTR-01,逐值相同);其「不可讀」之處置見 R-READABLE-01(2026-11-20) |
+| 建構 `typeof v === 'string'`(`opt.url/db/cl`;2026-12-17 起改 `isstr(v)`,2026-12-27 起改由 `chkStoreOpt.mjs` 之 `getLoc` 判定,R-STOREOPT-01)、`typeof id !== 'string'`(`insertGfs`/`delGfs` 之 `id` 探針,同改 `!isstr(id)`)、`save` 之 `option.autoInsert` | 是 | 無(`isstr` 即 `typeof v === 'string'`,wsemi 1.9.116 原始碼) | 2026-12-17 已改(R-ISSTR-01,逐值相同);其「不可讀」之處置見 R-READABLE-01(2026-11-20) |
 
 **盤點指令**
 

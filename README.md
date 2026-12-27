@@ -248,6 +248,19 @@ test()
 
 ## 破壞性變更
 
+### `opt`、`opt.url`、`opt.db`、`opt.cl`給了而無效者，建構時拋錯(晚於1.2.90，`w-orm-*`系列一致)
+
+不保留舊行為，亦不提供相容選項：
+
+| 項目 | 原行為(Before) | 現行為(Now) | 呼叫端須做之事(What to do) |
+|---|---|---|---|
+| `opt.url`、`opt.db`、`opt.cl`為空字串、`0`、`false`、`NaN` | 忽略而用預設值(`mongodb://127.0.0.1:27017`、`worm`、`test`)，資料寫進沒有人指定之資料表而沒有任何提示 | 建構時拋`invalid opt.<名>: must be a non-empty string`，不建立連線 | 常見於環境變數已設而內容為空：給有內容之字串，或不給該鍵以使用預設值。先前誤寫之資料在預設之資料庫或資料表內 |
+| 上列三鍵為其他非字串(數字、`URL`物件、`String`包裝物件、陣列等) | 建構成功，於各操作時才由驅動拋錯，或以其轉成之文字連線 | 同上 | 給字串，如`url.href`、`String(v)` |
+| `opt`給了而不是物件(字串、數字、陣列、函數、`Map`、`Date`等) | 字串、數字等原始值拋原生`TypeError`；陣列、函數等照收而全部用預設值 | 建構時拋`invalid opt: must be an object` | 給`{ url, db, cl }`。類別實例與無原型物件照收 |
+| `opt`為`null` | 拋原生`TypeError` | 視為未給，全部用預設值，同`undefined` | 無 |
+
+三鍵為`undefined`或`null`者仍為未給，使用預設值。
+
 ### `insert`、`insertBulk`、`save`之`undefined`欄視為未給、`[{}]`為一列、同一物件於一批出現多次者各為一列、無數據時仍檢核選項(晚於1.2.88，`w-orm-*`系列一致)
 
 不保留舊行為，亦不提供相容選項：
@@ -292,7 +305,7 @@ test()
 
 | 項目 | 原行為 | 現行為 |
 |---|---|---|
-| 建構`WOrm(opt)`時`opt.url`、`opt.db`、`opt.cl`未給或為假值 | 把預設值(`mongodb://127.0.0.1:27017`、`worm`、`test`)**寫回呼叫端之`opt`**；凍結、封存、不可擴充或屬性唯讀之`opt`於建構時拋`TypeError` | 預設值只存於實例內部，**不寫回`opt`**(建構後`opt.url`等仍為未給)，凍結之`{}`亦可建構，同一個`opt`可建構多個實例；實例所用之位址、資料庫、資料表名稱與預設值不變。`opt`為`null`或原始值者仍拋原生`TypeError`(訊息文字由`Cannot create property …`改為`Reflect.get called on non-object`) |
+| 建構`WOrm(opt)`時`opt.url`、`opt.db`、`opt.cl`未給 | 把預設值(`mongodb://127.0.0.1:27017`、`worm`、`test`)**寫回呼叫端之`opt`**；凍結、封存、不可擴充或屬性唯讀之`opt`於建構時拋`TypeError` | 預設值只存於實例內部，**不寫回`opt`**(建構後`opt.url`等仍為未給)，凍結之`{}`亦可建構，同一個`opt`可建構多個實例；實例所用之位址、資料庫、資料表名稱與預設值不變。`opt`為`null`或原始值者之處置見上方「晚於1.2.90」一節 |
 | 逐筆失敗之`err`(`save`、`del`、`delGfs`)與`error`事件之訊息參數，其錯誤值之訊息為空(如`new Error('')`、`undefined`、`null`、空字串、`NaN`) | `'Error'`、`'undefined'`、`'null'`、空字串等 | 固定詞彙`unknown error`(`ok: 0`之`err`不再為空字串，與`w-orm-*`系列同詞彙)；其餘情形之訊息文字不變，非空訊息遮罩憑證之行為不變；固定詞彙`unknown error`為本套件自身之詞彙，不經遮罩(密碼恰為`error`、`unknown`者亦原樣，不會變成`unknown ***`) |
 | 外來錯誤值為無原型物件(`Object.create(null)`)或`toString`拋錯之物件 | 取得訊息時拋`TypeError`：逐筆失敗之`err`不得，`error`事件靜默丟失並記`error handler threw` | 一律得非空字串，`error`事件恰發一次 |
 | 外來錯誤值之`message`為非字串(如`{ message: 123 }`)或無`message`之物件(如`{ code: 1 }`) | `'[object Object]'` | 數字轉字串(`'123'`)、物件轉其JSON文字 |
@@ -330,8 +343,8 @@ test()
 | `insertGfs`之`u8a`為讀取即拋錯者(值為已撤銷之`Proxy`等) | `invalid data[<k>].u8a` | `invalid data[<k>].u8a: must be a readable value`；`error`事件之數據參數為`null`(可讀而非`Uint8Array`者仍為`invalid data[<k>].u8a`，數據參數不變) |
 | 建構`opt`為讀取即拋錯者(已撤銷之`Proxy`、陷阱拋錯)或其`url`、`db`、`cl`、`autoGenPk`鍵為拋錯之存取器 | 同步`throw`原生錯誤或原例外 | 同步`throw`：`invalid opt: must be a readable value`、`invalid opt.<鍵>: must be a readable value` |
 | 建構`opt.autoGenPk`為讀取即拋錯之值(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 非布林值而取預設`true` | 同步`throw`：`invalid opt.autoGenPk: must be a readable value`(可讀而非布林值仍取預設`true`) |
-| 建構`opt.url`、`opt.db`、`opt.cl`為讀取即拋錯之非字串值 | 不檢核，建構成功(使用時才失敗) | 同步`throw`：`invalid opt.<名>: must be a readable value`(可讀之非字串值仍不檢核) |
-| 建構`opt`為`null`、`5`等可讀而型別不符 | 原生`TypeError` | 不變(不改寫) |
+| 建構`opt.url`、`opt.db`、`opt.cl`為讀取即拋錯之非字串值 | 不檢核，建構成功(使用時才失敗) | 同步`throw`：`invalid opt.<名>: must be a readable value`(可讀之非字串值見上方「晚於1.2.90」一節) |
+| 建構`opt`為`null`、`5`等可讀而型別不符 | 原生`TypeError` | 該次不變；其後之處置見上方「晚於1.2.90」一節 |
 | `selectByPk`、`selectByPkGfs`之主鍵參數`pk`為讀取即拋錯之物件(已撤銷之`Proxy`、`Symbol.toStringTag`拋錯之物件等) | 回傳`null`(與任何非字串之主鍵同一通道) | `reject`：`invalid pk: must be a readable value`；`error`事件於`reject`前恰發一次(數據參數為`null`)，不連線 |
 | `selectByPk`、`selectByPkGfs`之`pk`為可讀而非字串(`5`、`String`包裝物件、`{}`、`null`、`undefined`、空字串、含NUL或孤立代理字元之字串等) | 回傳`null` | 不變(回傳`null`，不連線、不發事件) |
 | 容器可讀而其成員為拋錯之存取器：建構`opt`之`url`、`db`、`cl`、`autoGenPk`，`option.returnList`、`option.autoInsert`，長度為1之陣列`data`而`[0]`為存取器 | 同步`throw`或`reject`存取器所拋之原例外(其文字由呼叫端之物件決定，可能含機敏字串) | 於讀取處捕捉並轉為同列之固定詞彙(`invalid opt.<鍵>: …`、`invalid option.<鍵>: …`、`invalid data: …`)，不含存取器所拋之原例外文字，依該入口之原失敗通道拒絕 |
@@ -448,7 +461,7 @@ let wf = WOrm({
   - **含憑證者改為「同類別之副本」，不再原地改寫**：副本與原錯誤同類別(`instanceof`成立、原型與`code`等非憑證欄位保留)但不是同一個物件；不含憑證者仍為驅動原物件(身分不變)。
   - **單獨之帳號不取代**(只遮憑證，與儲存路徑同)：例如查詢參數`proxyUsername`之值被驅動回顯時原樣(修改前會遮罩)；`帳號:密碼`並列形式、`proxyPassword`之值照遮。帳號段含`/`者，驅動回顯之`CORP/帳號`改為`***/***`(`/`兩側之片段各自遮罩；修改前為單一`***`)。
   - **本套件自身以固定詞彙組成之錯誤不經遮罩**(`invalid id: …`、`invalid data: …`、`invalid find: …`、`invalid opt.<名>: …`，及錯誤值無訊息時補上之`unknown error`)，即使密碼恰為其中之字樣也原樣(遮罩固定字串會讓缺口反推密碼)。
-  - 不含憑證之解析失敗(如`Invalid scheme, expected connection string to start with "mongodb://" or "mongodb+srv://"`)訊息與驅動原訊息完全相同。`opt.url`為`String`包裝物件(驅動接受)時同字串處理。
+  - 不含憑證之解析失敗(如`Invalid scheme, expected connection string to start with "mongodb://" or "mongodb+srv://"`)訊息與驅動原訊息完全相同。`opt.url`為`String`包裝物件者於建構時即拋錯，不進入連線。
 - 摘要(`safe`)只含`mode`(本套件填入之固定操作別)、`errType`與`errCode`：`errType`為內建錯誤類別名(驅動之`MongoServerError`等類別一律列為`Error`)，`errCode`依wsemi宣告之集合(系統錯誤名、Node與TLS代碼，及MongoDB伺服端錯誤碼與其`codeName`，如`11000`)。
 - 未涵蓋：①驅動執行期的連線錯誤(認證失敗、連不上)由驅動產生，實測其訊息只含位址(`connect ECONNREFUSED 127.0.0.1:27017`)或固定文字(`Authentication failed.`)，不含帳密；若日後含憑證，同樣會被上列規則遮罩；②MongoDB驅動自身的日誌(`MONGODB_LOG_*`環境變數或`mongodbLogPath`選項，預設關閉，開啟後驅動會輸出指令與資料)與`process.emitWarning`(如過時選項警告)不經本套件的出口，也不受`funLog`控制；③短於4字元之密碼於對外錯誤值不取代(取代會把訊息中之同字樣一併吞掉，其本身也無保密價值；診斷輸出之細節不設下限，單獨帳號至少3字元)；其餘已知限制見wsemi之`getDiag`、`getDiagSecrets`、`maskDiagErr`說明。
 
@@ -727,7 +740,7 @@ BSON以UTF-8存放字串，**孤立代理字元**(高代理後無低代理，或
 |---|---|
 | 主鍵`id`(各函數之`id`/`pk`參數與資料之`id`欄) | 須為字串，不得為空字串，不得含孤立代理字元，**亦不得含NUL**(與`find`同標準) |
 | 寫入資料之字串值與鍵名(`insert`、`insertBulk`、`save`；含巢狀物件、陣列元素、`Map`/`Set`內容、`RegExp`之`source`、`Error`之`message`等) | 不得含孤立代理字元；值之NUL不檢查 |
-| 儲存位址`opt.url`、`opt.db`、`opt.cl` | 不得含孤立代理字元，建構時即`throw` |
+| 儲存位址`opt.url`、`opt.db`、`opt.cl` | 須為有內容之字串(`undefined`、`null`為未給)，不得含孤立代理字元，建構時即`throw` |
 
 各函數之處置(與既有「無效主鍵」同形)：
 
@@ -939,6 +952,8 @@ GridFS函數之參數與回傳形狀比照一般操作，數據物件為`{ id, u
 | `insertGfs(data)` | `insert` | `{ n, nInserted, ok }` |
 | `delGfs(data)` | `del` | `[ { n, nDeleted, ok }, ... ]` |
 | `delAllGfs(find)` | `delAll` | `{ n, nDeleted, ok }` |
+
+檔案存於`<cl>.files`與`<cl>.chunks`兩個資料表，故同一資料庫內不可同時使用`cl: 'a'`之檔案儲存與`cl: 'a.files'`、`cl: 'a.chunks'`之一般資料表。
 
 `delAllGfs(find)`之`find`適用上方「條件(find)白名單」(`<cl>.files`之欄位如`filename`、`length`、`uploadDate`可用，`metadata.*`等點路徑不可用)，不給條件即刪除全部檔案。
 

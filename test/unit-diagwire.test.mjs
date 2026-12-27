@@ -516,9 +516,9 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
     let src = fs.readFileSync('./src/WOrmMongodb.mjs', 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, ''))
     let code = src.join('\n')
 
-    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs與複製用之cloneRows.mjs', function() {
+    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs、複製用之cloneRows.mjs與檢核儲存位置之chkStoreOpt.mjs', function() {
         assert.ok(!fs.existsSync('./src/getDiag.mjs'))
-        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'cloneRows.mjs'])
+        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'chkStoreOpt.mjs', 'cloneRows.mjs'])
         assert.ok(/import getDiag from 'wsemi\/src\/getDiag\.mjs'/.test(code))
         assert.ok(/import getDiagSecrets from 'wsemi\/src\/getDiagSecrets\.mjs'/.test(code))
         assert.ok(!/maskErr|maskText|cpMask|getBriefErr|getOptLog|getSecrets/.test(code), '殘留自寫之遮罩識別字')
@@ -566,8 +566,8 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         //cause只於undoAndThrow給予, 且須先經outErr遮除憑證
         assert.strictEqual((code.match(/, outErr\(errIns\)\)/g) || []).length, 1)
         let raws = [...code.matchAll(/new Error\(/g)].length
-        //建構期之同步拋錯為本套件自身之固定詞彙(孤立代理字元之檢核與throwUnreadable各1處, R-ORMSTR-01、R-READABLE-01), 加ownErr內1處共3處
-        assert.strictEqual(raws, 3, `new Error僅允許建構期檢核之throw(2處)與ownErr內, 實為${raws}`)
+        //建構期之同步拋錯為本套件自身之固定詞彙(throwUnreadable 1處, R-READABLE-01; 孤立代理字元等名稱之檢核在chkStoreOpt.mjs, R-STOREOPT-01), 加ownErr內1處共2處
+        assert.strictEqual(raws, 2, `new Error僅允許建構期檢核之throw(1處)與ownErr內, 實為${raws}`)
     })
 
     it('new MongoClient僅genClient內1處; client = genClient()為11處', function() {

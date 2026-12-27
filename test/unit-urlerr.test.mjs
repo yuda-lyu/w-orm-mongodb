@@ -18,7 +18,7 @@ import { genLegacyErr } from './tools/urlerrLegacy.mjs'
 //  7.9.1: 上列形態不再回顯(訊息固定為 Unable to parse host with URL 且cause.input已移除、Expected 選項 to be stringified int value 不帶值、Username contains unescaped characters 不帶帳號、參數名以驅動自有清單之名稱取代),
 //         唯整數值仍回顯(maxPoolSize、heartbeatFrequencyMS等 can only be a positive int value, got: 整數; family之 must be 4 or 6 got 整數), 故憑證為整數(或負整數)而被置於該等選項時仍會被驅動回顯
 //本套件之遮罩是防護層, 不因驅動不再回顯而拆除(其他形態或日後之驅動版本仍可能回顯), 測試分三組:
-//  1. 真驅動7.9.1之不回顯形態(37種): 本套件之輸出與驅動原錯誤逐字相同, 且含憑證之任何可見文字皆不出現(含不得過度遮罩之案)
+//  1. 真驅動7.9.1之不回顯形態(35種): 本套件之輸出與驅動原錯誤逐字相同, 且含憑證之任何可見文字皆不出現(含不得過度遮罩之案)
 //  2. 真驅動7.9.1仍回顯之形態(整數值): 回顯之憑證須被遮除, 回顯之非憑證(一般設定值、單獨帳號、合法整數)須原樣
 //  3. 替身驅動(test/tools/urlerrLegacy.mjs, 經fakeMongo之ctor接縫)重現7.9.0之回顯形態: 證明遮罩(含樣式mongoHostEcho)對回顯之錯誤確有作用; 形態與期望沿用7.9.1以前之真驅動測試
 
@@ -120,8 +120,6 @@ let casesNoEcho = [
     { label: 'proxyUsername之值置於maxPoolSize(單獨帳號: 依D3不遮)', url: `mongodb://db.local:27017/?proxyHost=p.local&proxyUsername=${PU}&proxyPassword=Zpp456&maxPoolSize=${PU}`, type: 'MongoParseError', expect: null, allow: [PU] },
     { label: 'proxyPassword之值置於maxPoolSize', url: `mongodb://db.local:27017/?proxyHost=p.local&proxyUsername=${PU}&proxyPassword=Zpp456&maxPoolSize=Zpp456`, type: 'MongoParseError', expect: null, marks: ['Zpp456'] },
     { label: 'checkKeys=true為布林選項, 不得因參數名含key而把訊息中的true遮罩', url: `mongodb://${U}:${P}@db.local:27017/?checkKeys=true&tls=bad`, type: 'MongoParseError', expect: null },
-    { label: 'url為String包裝物件(驅動接受)', url: `mongodb://${U}:${P}`, box: true, type: 'MongoRuntimeError', expect: null },
-    { label: 'url為String包裝物件且@出現在查詢字串', url: `mongodb://${U}:${P}@db.local:27017/?maxPoolSize=${P}&appName=svc@prod`, box: true, type: 'MongoParseError', expect: null },
 ]
 
 
@@ -174,12 +172,7 @@ let legacyCases = [
     //proxyUsername之值為單獨帳號(非憑證): 依dspec〈診斷輸出與遮罩〉D3對外錯誤值只遮憑證、不遮單獨帳號(修改前遮罩), 故驅動回顯之帳號值原樣; 其與proxyPassword之並列形式、proxyPassword之值仍遮罩(見下一案)
     { label: 'proxyUsername之值被驅動回顯(單獨帳號: 依D3不遮)', url: `mongodb://db.local:27017/?proxyHost=p.local&proxyUsername=${PU}&proxyPassword=Zpp456&maxPoolSize=${PU}`, raw: intErr(PU), expect: null, allow: [PU] },
     { label: 'proxyPassword之值被驅動回顯: 遮罩', url: `mongodb://db.local:27017/?proxyHost=p.local&proxyUsername=${PU}&proxyPassword=Zpp456&maxPoolSize=Zpp456`, raw: intErr('Zpp456'), leaks: ['Zpp456'], expect: 'Expected maxPoolSize to be stringified int value, got: ***', marks: ['Zpp456'] },
-    { label: 'url為String包裝物件(驅動接受)', url: `mongodb://${U}:${P}`, box: true, raw: hostErr(`${U}:${P}`), leaks: [`${U}:${P}`, U, P], expect: 'Unable to parse *** with URL' },
-    { label: 'url為String包裝物件且@出現在查詢字串', url: `mongodb://${U}:${P}@db.local:27017/?maxPoolSize=${P}&appName=svc@prod`, box: true, raw: intErr(P), leaks: [P], expect: 'Expected maxPoolSize to be stringified int value, got: ***' },
 ]
-
-//getUrl, box為true者以String包裝物件傳入
-let getUrl = (c) => (c.box ? new String(c.url) : c.url) // eslint-disable-line no-new-wrappers
 
 //collect, 呼叫一個公開函數並蒐集reject值與error、change事件
 let collect = async (w, fn) => {
@@ -199,6 +192,24 @@ let collect = async (w, fn) => {
 
 describe('urlerr', function() {
 
+    describe('url為String包裝物件: 不解包, 建構時以固定詞彙拒絕(R-STOREOPT-01), 錯誤不含連線字串之任何片段', function() {
+        for (let url of [`mongodb://${U}:${P}`, `mongodb://${U}:${P}@db.local:27017/?maxPoolSize=${P}&appName=svc@prod`]) {
+            it(url.indexOf('?') < 0 ? '缺@主機' : '@出現在查詢字串', function() {
+                let e = null
+                try {
+                    WOrm({ url: new String(url), db: 'worm', cl: 'urlerr' }) // eslint-disable-line no-new-wrappers
+                }
+                catch (err) {
+                    e = err
+                }
+                assert.ok(e instanceof Error, '建構應拋錯')
+                assert.strictEqual(e.message, 'invalid opt.url: must be a non-empty string')
+                noMarks(allText(e), '建構 ')
+            })
+        }
+    })
+
+
     describe('真驅動(7.9.1): 解析失敗之訊息不回顯連線字串之片段: 本套件之輸出與驅動原錯誤相同且不含憑證, 11個公開函數 × 形態', function() {
 
         it('前提: 驅動7.9.1不回顯連線字串之片段(7.9.0為 Unable to parse 帳號:密碼 with URL 且cause.input含之; 若驅動日後再度回顯, 本案轉紅, 須把該形態改列casesEcho)', function() {
@@ -213,7 +224,7 @@ describe('urlerr', function() {
             describe(c.label, function() {
 
                 it('驅動原錯誤之類別(基準)與不回顯(若驅動日後回顯該形態, 本案轉紅, 須改列casesEcho並補expect)', function() {
-                    let e = baseline(getUrl(c))
+                    let e = baseline(c.url)
                     assert.ok(e instanceof Error, '驅動應拋錯')
                     assert.strictEqual(e.constructor.name, c.type)
                     noMarks(allText(e), '驅動原錯誤', c.allow, c.marks)
@@ -221,8 +232,8 @@ describe('urlerr', function() {
 
                 for (let [name, fn] of Object.entries(calls)) {
                     it(name, async function() {
-                        let base = baseline(getUrl(c))
-                        let w = WOrm({ url: getUrl(c), db: 'worm', cl: 'urlerr' })
+                        let base = baseline(c.url)
+                        let w = WOrm({ url: c.url, db: 'worm', cl: 'urlerr' })
                         let { rej, evs } = await collect(w, fn)
                         assert.ok(rej instanceof Error, 'reject應為Error')
                         //類別、原型與訊息前綴不變
@@ -247,7 +258,7 @@ describe('urlerr', function() {
         it('前提: 驅動7.9.1對整數值仍回顯(基準測試的有效性): 憑證為整數之形態其原錯誤確實含該憑證', function() {
             let hit = 0
             for (let c of casesEcho.filter((v) => v.echoes.indexOf(NP) >= 0)) {
-                let e = baseline(getUrl(c))
+                let e = baseline(c.url)
                 assert.ok(e instanceof Error, c.label)
                 assert.ok(e.message.indexOf(NP) >= 0, `${c.label}: ${e.message}`)
                 hit++
@@ -259,7 +270,7 @@ describe('urlerr', function() {
             describe(c.label, function() {
 
                 it('驅動原錯誤之類別(基準)與回顯之片段', function() {
-                    let e = baseline(getUrl(c))
+                    let e = baseline(c.url)
                     assert.ok(e instanceof Error, '驅動應拋錯')
                     assert.strictEqual(e.constructor.name, c.type)
                     let text = allText(e)
@@ -270,8 +281,8 @@ describe('urlerr', function() {
 
                 for (let [name, fn] of Object.entries(calls)) {
                     it(name, async function() {
-                        let base = baseline(getUrl(c))
-                        let w = WOrm({ url: getUrl(c), db: 'worm', cl: 'urlerr' })
+                        let base = baseline(c.url)
+                        let w = WOrm({ url: c.url, db: 'worm', cl: 'urlerr' })
                         let { rej, evs } = await collect(w, fn)
                         assert.ok(rej instanceof Error, 'reject應為Error')
                         assert.strictEqual(rej.constructor.name, c.type)
@@ -322,7 +333,7 @@ describe('urlerr', function() {
                 for (let [name, fn] of Object.entries(calls)) {
                     it(name, async function() {
                         let base = genLegacyErr(c.raw)
-                        let { w } = build({ ctor: () => genLegacyErr(c.raw) }, { url: getUrl(c), db: 'worm', cl: 'urlerr' })
+                        let { w } = build({ ctor: () => genLegacyErr(c.raw) }, { url: c.url, db: 'worm', cl: 'urlerr' })
                         let { rej, evs } = await collect(w, fn)
                         assert.ok(rej instanceof Error, 'reject應為Error')
                         //類別、原型與訊息前綴不變
@@ -362,12 +373,18 @@ describe('urlerr', function() {
             }
         })
 
-        it('url非字串(數字、物件)時建構不丟例外, 操作之reject內容與驅動原錯誤相同', async function() {
-            for (let url of [123, { a: 1 }, ['x']]) {
-                let base = baseline(url)
-                let w = WOrm({ url, db: 'worm', cl: 'urlerr' })
-                let r = await w.select().then(() => null, (e) => e)
-                assert.ok(base === null ? r === null : r.message === base.message, String(url))
+        it('url非字串(數字、物件、陣列)時建構以固定詞彙拒絕(R-STOREOPT-01), 不進入驅動, 不回顯值', function() {
+            for (let url of [123, { a: `mongodb://${U}:${P}@h` }, [`mongodb://${U}:${P}@h`]]) {
+                let e = null
+                try {
+                    WOrm({ url, db: 'worm', cl: 'urlerr' })
+                }
+                catch (err) {
+                    e = err
+                }
+                assert.strictEqual(e?.message, 'invalid opt.url: must be a non-empty string')
+                assert.strictEqual(Object.getPrototypeOf(e), Error.prototype)
+                noMarks(allText(e))
             }
         })
 
@@ -424,8 +441,7 @@ describe('urlerr', function() {
             })
         }
 
-        //環境變數只能傳字串, 故略過String包裝物件之案例
-        for (let c of casesEcho.filter((v) => v.expect !== null && !v.box)) {
+        for (let c of casesEcho.filter((v) => v.expect !== null)) {
             it(`真驅動: ${c.label}`, async function() {
                 let { code, out } = await run(c.url)
                 assert.notStrictEqual(code, 0, '未捕獲之reject應使行程失敗')
@@ -434,7 +450,7 @@ describe('urlerr', function() {
             })
         }
 
-        for (let c of legacyCases.filter((v) => v.expect !== null && !v.box)) {
+        for (let c of legacyCases.filter((v) => v.expect !== null)) {
             it(`替身驅動(7.9.0之回顯形態): ${c.label}`, async function() {
                 let { code, out } = await run(c.url, c.raw)
                 assert.notStrictEqual(code, 0, '未捕獲之reject應使行程失敗')

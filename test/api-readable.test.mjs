@@ -11,7 +11,7 @@ import { genUrl, startContainer, stopContainer } from './lib/api-setup.mjs'
 //     走該入口之整批失敗通道: error事件恰一次後reject, 訊息固定詞彙invalid data: must be a readable value(不含原例外文字), 不連線、不寫入、不刪除
 //  S2 可讀而型別不符之容器(5、'abc'、null、{}、[]、Map等)維持既有: 視為無數據, 正常結果, 無事件([{}]為一列沒有主鍵之資料, 不在此列, 見unit-rowinput之R-EMPTYROW-01)
 //  S3 選項(insert與save之option、option.returnList、option.autoInsert; 建構opt、opt.autoGenPk、opt.url、opt.db、opt.cl)讀取即拋錯者依各自之失敗通道
-//     (寫入入口: error事件恰一次後reject; 建構: 同步拋錯), 訊息invalid <名稱>: must be a readable value; 可讀而非預期型別者維持既有(K3取預設)
+//     (寫入入口: error事件恰一次後reject; 建構: 同步拋錯), 訊息invalid <名稱>: must be a readable value; 可讀而非預期型別者維持既有(K3取預設), 建構之opt與opt.url、opt.db、opt.cl除外, 給了而無效者拒絕(R-STOREOPT-01, 逐值之全集見unit-storeopt)
 //  S4 insertGfs之u8a不可讀: invalid data[k].u8a: must be a readable value; 可讀而非Uint8Array(含偽造標籤為Uint8Array之一般物件, wsemi 1.9.79起以內部槽判定)維持invalid data[k].u8a
 //  S5 探針只於判斷函數回false之後執行: 有效輸入不因探針多讀(insertGfs之u8a以內部槽判定, 覆寫標籤之Uint8Array子類其標籤存取器讀0次)
 //  S6 selectByPk與selectByPkGfs之pk讀取即拋錯: reject固定詞彙invalid pk: must be a readable value(error事件恰一次, 數據參數null, 不連線); 可讀而非字串者(5、包裝物件、{}等)維持回null;
@@ -575,7 +575,7 @@ describe('readable', function() {
             }
         }
 
-        //可讀而型別不符: opt.autoGenPk非布林值取預設true(K3); opt.url、opt.db、opt.cl非字串維持既有(建構不拋錯, 不檢核)
+        //可讀而型別不符: opt.autoGenPk非布林值取預設true(K3); opt.url、opt.db、opt.cl非字串者以固定詞彙拒絕而不是不可讀之訊息(R-STOREOPT-01)
         for (let [nm, mk] of [['number 5', () => 5], ['string false', () => 'false'], ['String wrapper', () => new String('false')], ['Boolean wrapper false', () => new Boolean(false)], ['empty object', () => ({})], ['null', () => null], ['ownKeys trap throws (only keys unreadable)', () => new Proxy({}, { ownKeys: boom })]]) { // eslint-disable-line no-new-wrappers
             it(`opt.autoGenPk ${nm} takes the default (true): a missing id is generated`, async function() {
                 let cl = genCl()
@@ -590,26 +590,25 @@ describe('readable', function() {
         }
         for (let key of ['url', 'db', 'cl']) {
             for (let [nm, mk] of [['number 5', () => 5], ['ownKeys trap throws (only keys unreadable)', () => new Proxy({}, { ownKeys: boom })]]) {
-                it(`opt.${key} ${nm} does not throw at construction (non-strings are not checked, unchanged)`, function() {
-                    assert.doesNotThrow(() => WOrm({ ...genOpt('rdctor'), [key]: mk() }))
+                it(`opt.${key} ${nm} is readable: refused as not a string, before any MongoClient`, function() {
+                    expectThrows(() => ({ ...genOpt('rdctor'), [key]: mk() }), `invalid opt.${key}: must be a non-empty string`)
                 })
             }
         }
 
-        //可讀而型別不符之opt容器: 原生錯誤維持(不被改寫為固定詞彙)
-        for (let [nm, v] of [['null', null], ['number 5', 5], ['empty string', '']]) {
-            it(`opt container ${nm} is readable: the native TypeError is unchanged (not rewritten to the unreadable message)`, function() {
-                let threw = null
-                try {
-                    WOrm(v)
-                }
-                catch (err) {
-                    threw = err
-                }
-                assert.ok(threw instanceof TypeError, String(threw))
-                assert.notStrictEqual(msgOf(threw), 'invalid opt: must be a readable value')
+        //可讀而不是物件之opt容器: 以固定詞彙拒絕而不是不可讀之訊息, 亦不是原生錯誤; null為未給(R-STOREOPT-01)
+        for (let [nm, v] of [['number 5', 5], ['empty string', '']]) {
+            it(`opt container ${nm} is readable: refused as not an object, not a native TypeError`, function() {
+                expectThrows(() => v, 'invalid opt: must be an object')
+                assert.throws(() => WOrm(v), (err) => err.constructor === Error)
             })
         }
+
+        it('opt container null is not given: constructs without any MongoClient', function() {
+            let { wo, count } = withSpyClient(() => WOrm(null))
+            assert.strictEqual(typeof wo.select, 'function')
+            assert.strictEqual(count.n, 0)
+        })
 
         it('opt container whose tag throws but whose keys are readable constructs and works (only opt.url/db/cl/autoGenPk/logDetail/funLog are read)', async function() {
             let cl = genCl()
@@ -822,12 +821,16 @@ describe('readable', function() {
             await dropCl(cl)
         })
 
-        it('constructor: a valid opt object is not tag-probed (its Symbol.toStringTag is never read)', async function() {
+        //建構之opt由chkOpt以標籤判定是否為物件(R-STOREOPT-01), 先於各鍵讀恰一次; 探針另讀者次數為2
+        it('constructor: a valid opt object is not touched by the probe (its Symbol.toStringTag is read once, before any key, to judge whether opt is an object)', async function() {
             let cl = genCl()
             let { cnt, handler } = genCounter()
             let wo = WOrm(new Proxy(genOpt(cl), handler))
             assert.ok(typeof wo.insert === 'function')
-            assert.ok(!cnt.get.includes('Symbol(Symbol.toStringTag)'), cnt.get.join(','))
+            assert.strictEqual(cnt.get[0], 'Symbol(Symbol.toStringTag)')
+            assert.strictEqual(cnt.get.filter((k) => k === 'Symbol(Symbol.toStringTag)').length, 1, cnt.get.join(','))
+            assert.strictEqual(cnt.ownKeys, 0)
+            assert.deepStrictEqual(cnt.gopd, [])
             await dropCl(cl)
         })
 
@@ -1542,9 +1545,9 @@ describe('readable', function() {
             })
         }
 
-        it('chkReadable call inventory (12): isUnreadable 1, insert 2 (option container / returnList), save 2 (option container / autoInsert), insertGfs 1 (u8a), selectByPk 1 and selectByPkGfs 1 (pk), constructor 4 (readKey / autoGenPk / readMs for the two time limits / url-db-cl loop)', function() {
+        it('chkReadable call inventory (11): isUnreadable 1, insert 2 (option container / returnList), save 2 (option container / autoInsert), insertGfs 1 (u8a), selectByPk 1 and selectByPkGfs 1 (pk), constructor 3 (readKey / autoGenPk / readMs for the two time limits; url, db and cl are checked in chkStoreOpt)', function() {
             let n = (code.match(/chkReadable\(/g) || []).length
-            assert.strictEqual(n, 12, `chkReadable( 應為12處, 實為${n}`)
+            assert.strictEqual(n, 11, `chkReadable( 應為11處, 實為${n}`)
         })
 
         it('the fixed vocabulary is built in one place per channel: mkReadErr (operations, incl. the insertGfs u8a name and the copy stage) and throwUnreadable (constructor)', function() {

@@ -3,11 +3,11 @@ import { buildRaw, build, run } from './tools/fakeMongo.mjs'
 
 
 //rulebook R-OPTPURE-01(2026-12-17, 第1207項MG1): 建構子不改寫呼叫端傳入之opt
-//  opt.url、opt.db、opt.cl未給(falsy)時之預設值存於建構子內之區域變數, 不寫回呼叫端之物件; opt為凍結(Object.freeze)、不可擴充、屬性不可寫或帶set陷阱之物件亦可建構
-//  建構失敗(opt.autoGenPk不可讀、url含孤立代理字元等)時亦不留下預設值於呼叫端之opt
+//  opt.url、opt.db、opt.cl未給(undefined、null)時之預設值存於建構子內之區域變數, 不寫回呼叫端之物件; opt為凍結(Object.freeze)、不可擴充、屬性不可寫或帶set陷阱之物件亦可建構
+//  建構失敗(opt.autoGenPk不可讀、url含孤立代理字元、給了而無效等)時亦不留下預設值於呼叫端之opt
 //  未給時之預設值不變: url=mongodb://127.0.0.1:27017、db=worm、cl=test
-//  opt為原始值(null、數字、字串等)維持原生TypeError(JSDoc與api-readable既有)
-//rulebook R-ISSTR-01(2026-12-17, 第1207項MG3): 建構段檢核opt.url/db/cl為字串、insertGfs/delGfs探針id改用wsemi isstr(只收原始字串, 與typeof判定相同), 行為不變
+//  opt給了而不是物件者(數字、字串、函數等)以固定詞彙拒絕, null為未給(R-STOREOPT-01; 逐值之全集見unit-storeopt)
+//rulebook R-ISSTR-01(2026-12-17, 第1207項MG3): insertGfs/delGfs探針id改用wsemi isstr(只收原始字串, 與typeof判定相同), 行為不變; opt.url/db/cl亦只收原始字串, 其餘給了者拒絕(R-STOREOPT-01)
 //  本檔以假MongoClient(test/tools/fakeMongo.mjs)注入驅動接縫, 不連線、不需docker
 
 
@@ -93,18 +93,33 @@ describe('unit-ctoropt', function() {
             assert.deepStrictEqual(await used(w, rec), DEF)
         })
 
-        for (let [nm, o] of [
-            ['empty string / 0 / null', { url: '', db: 0, cl: null }],
-            ['undefined / false / NaN', { url: undefined, db: false, cl: NaN }],
-        ]) {
-            it(`opt with falsy ${nm}: object unchanged (same keys, same values) and the defaults are used`, async function() {
-                let snap = Object.keys(o).map((k) => [k, o[k]])
-                let { w, rec } = buildRaw({}, o)
-                assert.deepStrictEqual(Object.keys(o), snap.map((p) => p[0]))
-                for (let [k, v] of snap) {
-                    assert.ok(Object.is(o[k], v), `opt.${k} was rewritten to ${String(o[k])}`)
-                }
+        //unchanged, 執行fn後o之鍵與值皆與之前相同, 回傳fn之結果
+        function unchanged(o, fn) {
+            let snap = Object.keys(o).map((k) => [k, o[k]])
+            let r = fn()
+            assert.deepStrictEqual(Object.keys(o), snap.map((p) => p[0]))
+            for (let [k, v] of snap) {
+                assert.ok(Object.is(o[k], v), `opt.${k} was rewritten to ${String(o[k])}`)
+            }
+            return r
+        }
+
+        for (let v of [undefined, null]) {
+            it(`opt whose url, db and cl are ${v}: object unchanged (same keys, same values) and the defaults are used`, async function() {
+                let o = { url: v, db: v, cl: v }
+                let { w, rec } = unchanged(o, () => buildRaw({}, o))
                 assert.deepStrictEqual(await used(w, rec), DEF)
+            })
+        }
+
+        for (let v of ['', 0, false, NaN]) {
+            it(`opt with falsy ${JSON.stringify(v)} (${typeof v}) is given: construction throws, the default is not used and the object is unchanged`, function() {
+                for (let k of ['url', 'db', 'cl']) {
+                    let o = { url: undefined, db: undefined, cl: undefined, [k]: v }
+                    let err = unchanged(o, () => ctorErr(o))
+                    assert.ok(err instanceof Error, String(err))
+                    assert.strictEqual(err.message, `invalid opt.${k}: must be a non-empty string`)
+                }
             })
         }
 
@@ -137,8 +152,8 @@ describe('unit-ctoropt', function() {
             assert.deepStrictEqual(await used(w, rec), DEF)
         })
 
-        it('frozen opt with falsy values constructs and uses the defaults (assigning to a frozen property would throw)', async function() {
-            let o = Object.freeze({ url: '', db: 0, cl: null })
+        it('frozen opt with null and undefined values constructs and uses the defaults (assigning to a frozen property would throw)', async function() {
+            let o = Object.freeze({ url: null, db: undefined, cl: null })
             let { w, rec } = buildRaw({}, o)
             assert.deepStrictEqual(await used(w, rec), DEF)
         })
@@ -157,10 +172,10 @@ describe('unit-ctoropt', function() {
             }
         })
 
-        it('opt with non-writable falsy properties constructs (assigning to a read-only property would throw)', async function() {
+        it('opt with non-writable null properties constructs (assigning to a read-only property would throw)', async function() {
             let o = {}
             for (let k of ['url', 'db', 'cl']) {
-                Object.defineProperty(o, k, { value: '', writable: false, enumerable: true, configurable: false })
+                Object.defineProperty(o, k, { value: null, writable: false, enumerable: true, configurable: false })
             }
             let { w, rec } = buildRaw({}, o)
             assert.deepStrictEqual(await used(w, rec), DEF)
@@ -169,7 +184,7 @@ describe('unit-ctoropt', function() {
         it('opt with accessor properties without a setter constructs (assigning would throw) and uses the defaults', async function() {
             let o = {}
             for (let k of ['url', 'db', 'cl']) {
-                Object.defineProperty(o, k, { get: () => '', enumerable: true, configurable: false })
+                Object.defineProperty(o, k, { get: () => null, enumerable: true, configurable: false })
             }
             let { w, rec } = buildRaw({}, o)
             assert.deepStrictEqual(await used(w, rec), DEF)
@@ -196,12 +211,13 @@ describe('unit-ctoropt', function() {
             assert.deepStrictEqual(await used(w, rec), DEF)
         })
 
-        it('opt as a function with no url/db/cl: constructs, the function gets no new property', async function() {
+        it('opt as a function: refused as not an object, the function gets no new property', function() {
             let o = function() {}
             let before = Object.getOwnPropertyNames(o).sort()
-            let { w, rec } = buildRaw({}, o)
+            let err = ctorErr(o)
+            assert.ok(err instanceof Error, String(err))
+            assert.strictEqual(err.message, 'invalid opt: must be an object')
             assert.deepStrictEqual(Object.getOwnPropertyNames(o).sort(), before)
-            assert.deepStrictEqual(await used(w, rec), DEF)
         })
 
         it('the same opt {} used for two instances: both take the defaults, the object stays empty', async function() {
@@ -256,19 +272,24 @@ describe('unit-ctoropt', function() {
             assert.strictEqual(err.message, 'invalid opt.autoGenPk: must be a readable value')
         })
 
-        //原始值之opt維持原生TypeError(JSDoc: opt為null等原始值仍原樣拋出原生TypeError)
-        for (let [nm, v] of [['null', null], ['number 5', 5], ['empty string', ''], ['string', 'abc'], ['true', true], ['symbol', Symbol('s')], ['bigint', 1n]]) {
-            it(`opt primitive ${nm}: the native TypeError is kept (not rewritten, not silently accepted)`, function() {
+        //原始值之opt不得靜默照收, 亦不得以不可讀回報; null為未給(R-STOREOPT-01)
+        for (let [nm, v] of [['number 5', 5], ['empty string', ''], ['string', 'abc'], ['true', true], ['symbol', Symbol('s')], ['bigint', 1n]]) {
+            it(`opt primitive ${nm}: refused with the fixed vocabulary (not a native TypeError, not silently accepted)`, function() {
                 let err = ctorErr(v)
-                assert.ok(err instanceof TypeError, String(err))
-                assert.notStrictEqual(err.message, 'invalid opt: must be a readable value')
+                assert.strictEqual(err.constructor, Error, String(err))
+                assert.strictEqual(err.message, 'invalid opt: must be an object')
             })
         }
+
+        it('opt null is not given: the defaults are used', async function() {
+            let { w, rec } = buildRaw({}, null)
+            assert.deepStrictEqual(await used(w, rec), DEF)
+        })
 
     })
 
 
-    //R-ISSTR-01: 建構段檢核與insertGfs/delGfs之id探針改用isstr, 與原typeof判定逐值相同
+    //R-ISSTR-01: insertGfs/delGfs之id探針改用isstr, 與原typeof判定逐值相同; opt.url/db/cl只收原始字串, 包裝物件與偽標籤物件不轉為字串(R-STOREOPT-01)
     describe('MG3: isstr parity (only primitive strings are checked / skip the unreadable probe)', function() {
 
         for (let k of ['url', 'db', 'cl']) {
@@ -288,19 +309,29 @@ describe('unit-ctoropt', function() {
                 assert.strictEqual(ctorErr(mk('ok')), null)
             })
 
-            it(`opt.${k}: String wrapper object is not a string (not checked, even with a lone surrogate)`, function() {
-                assert.strictEqual(ctorErr(mk(new String('ok'))), null) // eslint-disable-line no-new-wrappers
-                assert.strictEqual(ctorErr(mk(new String(`a${LONE}`))), null) // eslint-disable-line no-new-wrappers
+            let notStr = `invalid opt.${k}: must be a non-empty string`
+
+            it(`opt.${k}: String wrapper object is not a string (refused as such, even with a lone surrogate)`, function() {
+                assert.strictEqual(ctorErr(mk(new String('ok')))?.message, notStr) // eslint-disable-line no-new-wrappers
+                assert.strictEqual(ctorErr(mk(new String(`a${LONE}`)))?.message, notStr) // eslint-disable-line no-new-wrappers
             })
 
-            it(`opt.${k}: object posing as a string through Symbol.toStringTag is not a string (not checked)`, function() {
-                let fake = { [Symbol.toStringTag]: 'String', toString: () => `a${LONE}` }
-                assert.strictEqual(ctorErr(mk(fake)), null)
+            it(`opt.${k}: object posing as a string through Symbol.toStringTag is not a string (refused as such, never converted)`, function() {
+                let n = 0
+                let fake = {
+                    [Symbol.toStringTag]: 'String',
+                    toString: () => {
+                        n++
+                        return `a${LONE}`
+                    },
+                }
+                assert.strictEqual(ctorErr(mk(fake))?.message, notStr)
+                assert.strictEqual(n, 0)
             })
 
-            it(`opt.${k}: non-strings (number 5, true, plain object, array) construct without a check (unchanged)`, function() {
+            it(`opt.${k}: non-strings (number 5, true, plain object, array, bigint) are refused`, function() {
                 for (let v of [5, true, {}, [], 1n]) {
-                    assert.strictEqual(ctorErr(mk(v)), null, String(v))
+                    assert.strictEqual(ctorErr(mk(v))?.message, notStr, String(v))
                 }
             })
 
