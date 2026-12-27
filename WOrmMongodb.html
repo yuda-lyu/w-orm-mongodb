@@ -101,7 +101,9 @@ save對既有之列則保留庫內之值，惟巢狀物件一律整個取代，�
 作法為每次寫入明定驅動之ignoreUndefined為true(驅動預設為false而序列化為null，且連線字串亦可設定)，新增寫入呼叫端之列之處須一併給予。</p>
 <p>資料頂層之鍵名(R-KEYNAME-01)：insert、insertBulk、save之資料頂層不得有_id(資料庫內部欄位，含繼承、不可列舉者)、含點號或以$開頭之鍵，insert與insertBulk整批reject且不連線，save該筆ok為0；
 訊息為固定詞彙，不寫出鍵名。巢狀物件內之鍵不限。</p>
-<p>建構子不改寫呼叫端傳入之opt(R-OPTPURE-01)：opt.url、opt.db、opt.cl未給或為假值時之預設值只存於實例內部，不寫回opt；凍結、不可擴充或屬性不可寫之opt亦可建構，建構失敗(throw)時opt亦維持原狀。</p>
+<p>決定儲存位置之設定(R-STOREOPT-01，w-orm系列一致)：opt.url、opt.db、opt.cl給了而不是有內容之字串者(空字串、數字、包裝物件等)，建構時同步throw invalid opt.&lt;名&gt;: must be a non-empty string，
+opt給了而不是物件者(字串、陣列、Map、函數等)為invalid opt: must be an object，不改用預設，否則資料會寫進沒有人指定之資料庫；undefined與null為未給，取預設。皆先於建立MongoClient，不回顯輸入值。</p>
+<p>建構子不改寫呼叫端傳入之opt(R-OPTPURE-01)：opt.url、opt.db、opt.cl未給時之預設值只存於實例內部，不寫回opt；凍結、不可擴充或屬性不可寫之opt亦可建構，建構失敗(throw)時opt亦維持原狀。</p>
 <p>讀取即拋錯之輸入(R-READABLE-01，w-orm系列一致)：呼叫端給的資料容器(data)、選項(option、opt)、主鍵(selectByPk、selectByPkGfs之pk)若讀取即拋錯(已撤銷之Proxy、Symbol.toStringTag或陷阱拋錯之物件、陣列length或[0]之讀取拋錯、拋錯之存取器)，
 與[可讀而型別不符]分開處理(由wsemi之chkReadable辨識，且僅於判斷函數回false之分支內才探針，有效輸入不多讀)：
 insert、insertBulk、save、del、insertGfs、delGfs之data不可讀者整批reject(error事件於reject前恰發一次，不連線、不寫入、不刪除)，訊息為固定詞彙invalid data: must be a readable value，
@@ -114,8 +116,8 @@ insertGfs之u8a不可讀者訊息為invalid data[k].u8a: must be a readable valu
 複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
 insertGfs、delGfs之id為不可讀之值者(非自有存取器，如已撤銷之Proxy)亦同(不再為invalid id: not a string)。範圍只到複製處為止：複製之後讀取原型上之存取器、繼承之存取器等所拋者仍為外來錯誤(經outErr遮除憑證)，不在此列。
 入口階段之不可讀拒絕之error事件，數據參數一律為null；其後之整批拒絕與逐筆失敗之數據參數不變。
-可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設，opt.url、opt.db、opt.cl非字串不檢核；
-opt為null等原始值仍原樣拋出原生TypeError。select、delAll、delAllGfs之find不可讀者依條件(find)白名單以invalid find整批reject。
+可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設；opt、opt.url、opt.db、opt.cl者見上方決定儲存位置之設定。
+select、delAll、delAllGfs之find不可讀者依條件(find)白名單以invalid find整批reject。
 詳見README之破壞性變更。</p>
 <p>診斷輸出(R-DIAG-01)：本套件只於不影響操作結果之失敗時自行輸出：change與error事件之訂閱函數拋錯、關閉連線失敗，以及清除部分寫入失敗(操作以固定詞彙reject，此處補記清除之錯誤)。遮罩與輸出由wsemi之getDiag單一擁有，
 預設只輸出固定標籤與不含個資之摘要(操作別、錯誤類別與機器代碼)，不輸出訂閱函數所拋錯誤之訊息、堆疊與其中的資料值、id等。
@@ -140,7 +142,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line123">line 123</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line127">line 127</a>
     </li></ul></dd>
     
 
@@ -249,7 +251,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，預設{}</p>
+            <td class="description last"><p>輸入設定物件，undefined與null為未給，給了而不是物件者建構時同步throw invalid opt: must be an object，預設{}</p>
                 <h6>Properties</h6>
                 
 
@@ -312,7 +314,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
                 </td>
             
 
-            <td class="description last"><p>輸入連接資料庫字串，預設'mongodb://127.0.0.1:27017'</p></td>
+            <td class="description last"><p>輸入連接資料庫字串，undefined與null為未給，給了而不是有內容之字串者建構時同步throw invalid opt.url: must be a non-empty string，預設'mongodb://127.0.0.1:27017'</p></td>
         </tr>
 
     
@@ -352,7 +354,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
                 </td>
             
 
-            <td class="description last"><p>輸入使用資料庫名稱字串，預設'worm'</p></td>
+            <td class="description last"><p>輸入使用資料庫名稱字串，undefined與null為未給，給了而不是有內容之字串者建構時同步throw invalid opt.db: must be a non-empty string，預設'worm'</p></td>
         </tr>
 
     
@@ -392,7 +394,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
                 </td>
             
 
-            <td class="description last"><p>輸入使用資料表名稱字串，預設'test'</p></td>
+            <td class="description last"><p>輸入使用資料表名稱字串，undefined與null為未給，給了而不是有內容之字串者建構時同步throw invalid opt.cl: must be a non-empty string。GridFS函數之檔案存於<cl>.files與<cl>.chunks兩個資料表，故同一資料庫內不可同時使用cl為'a'之檔案儲存與cl為'a.files'、'a.chunks'之一般資料表。預設'test'</p></td>
         </tr>
 
     
@@ -694,7 +696,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2084">line 2084</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2080">line 2080</a>
     </li></ul></dd>
     
 
@@ -873,7 +875,7 @@ null僅可用於欄位等值、$eq、$ne。白名單外之運算子($not $nor $r
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2265">line 2265</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2261">line 2261</a>
     </li></ul></dd>
     
 
@@ -1068,7 +1070,7 @@ null僅可用於欄位等值、$eq、$ne。白名單外之運算子($not $nor $r
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2876">line 2876</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2872">line 2872</a>
     </li></ul></dd>
     
 
@@ -1253,7 +1255,7 @@ null僅可用於欄位等值、$eq、$ne。白名單外之運算子($not $nor $r
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2680">line 2680</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2676">line 2676</a>
     </li></ul></dd>
     
 
@@ -1436,7 +1438,7 @@ autoGenPk為true補新主鍵(自有可列舉之資料屬性，遮蔽原型上之
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1415">line 1415</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1411">line 1411</a>
     </li></ul></dd>
     
 
@@ -1738,7 +1740,7 @@ standalone無交易可用而以補償動作達成，補償亦失敗者reject之�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1676">line 1676</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1672">line 1672</a>
     </li></ul></dd>
     
 
@@ -1915,7 +1917,7 @@ u8a不可讀者(值為已撤銷之Proxy等)訊息為invalid data[k].u8a: must be
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2353">line 2353</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2349">line 2349</a>
     </li></ul></dd>
     
 
@@ -2094,7 +2096,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1947">line 1947</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1943">line 1943</a>
     </li></ul></dd>
     
 
@@ -2388,7 +2390,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1110">line 1110</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1106">line 1106</a>
     </li></ul></dd>
     
 
@@ -2572,7 +2574,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1182">line 1182</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1178">line 1178</a>
     </li></ul></dd>
     
 
@@ -2734,7 +2736,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2516">line 2516</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2512">line 2512</a>
     </li></ul></dd>
     
 
@@ -2891,7 +2893,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 13:27:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 22:29:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
