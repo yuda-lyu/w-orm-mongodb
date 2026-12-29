@@ -66,3 +66,12 @@
    - `opt.url`、`opt.db`、`opt.cl` 為空字串、`0`、`false`、`NaN` 者由「用預設」改為建構時拋錯;其他非字串由「建構成功,操作時才失敗」改為建構時拋錯。
    - `opt` 為字串、數字等原始值者由原生 `TypeError` 改為固定詞彙;為陣列、函數、`Map`、`Date` 等者由照收改為拋錯;為 `null` 者由原生 `TypeError` 改為視為未給。
    - 不變:`undefined` 取預設、有效設定下之一切結果、其他鍵之處置、不可讀與孤立代理字元之訊息。
+11. **2026-12-29 事件之派發、列之形狀、輸入之複製**(R-EVSEND-01、R-ROWSHAPE-01、R-OWNDATA-01、R-BADDATE-01、R-EVRES-01;w-orm 系列統一規格;晚於 1.2.92;不保留舊行為;逐項之 Before、Now、What to do 見 README〈破壞性變更〉之「晚於1.2.92」一節):
+   - `insert`、`insertBulk`、`save` 之陣列內有不是物件之元素者一律整批拒收,訊息由 `invalid data: not an object at [data[<k>]]` 改為 `invalid data[<k>]: must be an object`,並先於主鍵之檢核;`save` 原為該筆 `ok: 0` 而其他筆照常。
+   - 帶自訂 `Symbol.toStringTag` 而有自有可列舉欄位之物件,由無數據或拒收改為一列;自有鍵讀取即拋錯者由無數據改為不可讀而拒收。
+   - 寫入之無效 `Date` 由存成 1970 年改為存 `null`。
+   - `insert`、`insertBulk` 之事件 `data` 不再含本套件加上之 `_id`。
+   - 同一事件之每個訂閱函數皆被呼叫;拋錯者與被拒絕之 `async` 訂閱函數各輸出一次診斷。
+   - 列之原型上之存取器不執行、不檢核;以其提供之 `id` 視為未帶,以其提供之 `toBSON` 不使該列被拒收。
+   - 緩衝區已分離之 `Buffer` 由存成 0 個位元組改為整批拒收。
+   - 不變:有效輸入之回傳值、計數、庫內容、事件之名稱與引數及其時機;無數據之形態;`del`、`delGfs` 之逐筆 `ok: 0`;帶可呼叫 `toBSON` 者之處置與訊息。

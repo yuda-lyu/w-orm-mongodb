@@ -4,7 +4,7 @@ import fakeMongod from './tools/fakeMongod.mjs'
 
 
 //rulebook R-KEYNAME-01: 資料頂層之鍵不得為_id(自有、不可列舉、繼承皆算)、不得含點號、不得以$開頭; insert、insertBulk整批reject且不連線, save該筆ok為0
-//rulebook R-ROWOBJ-01: 各筆須為一般物件(標籤為[object Object]且無可呼叫之toBSON), 不合格者之處置同上
+//rulebook R-ROWOBJ-01: 各筆不得有可呼叫之toBSON, 不合格者之處置同上; 不是物件之元素見test/unit-rowshape.test.mjs
 //  以真實驅動連假mongod(test/tools/fakeMongod.mjs), 不需docker
 
 
@@ -155,17 +155,8 @@ describe('unit-keyname', function() {
     })
 
 
-    describe('red: a row that is not an ordinary object is refused before connecting', function() {
+    describe('a row with a callable toBSON is refused before connecting', function() {
 
-        class Tagged {
-            constructor(o) {
-                Object.assign(this, o)
-            }
-
-            get [Symbol.toStringTag]() {
-                return 'Tagged'
-            }
-        }
         class WithToBSON {
             constructor(o) {
                 Object.assign(this, o)
@@ -175,30 +166,10 @@ describe('unit-keyname', function() {
                 return { id: 'other', _id: 'k1' }
             }
         }
-        let trap = {
-            get() {
-                throw new Error('getter TRAP')
-            },
-            configurable: true,
-        }
         let odds = [
-            ['null', () => null],
-            ['undefined', () => undefined],
-            ['a number', () => 5],
-            ['a string', () => 'abc'],
-            ['an array', () => [{ id: 'n' }]],
-            ['a function', () => () => 'f'],
-            ['a Date', () => new Date(0)],
-            ['a Map', () => new Map([['id', 'n']])],
-            ['a Map with an own id', () => Object.assign(new Map([['_id', 'k1']]), { id: 'n' })],
-            ['an arguments object', () => (function() {
-                return Object.assign(arguments, { id: 'n' }) // eslint-disable-line prefer-rest-params
-            })()],
-            ['an instance of a class with Symbol.toStringTag', () => new Tagged({ id: 'n' })],
             ['own toBSON', () => ({ id: 'n', toBSON: () => ({ id: 'other' }) })],
             ['own non-enumerable toBSON', () => Object.defineProperty({ id: 'n' }, 'toBSON', { value: () => ({ id: 'other' }) })],
             ['inherited toBSON', () => new WithToBSON({ id: 'n' })],
-            ['an inherited toBSON accessor that throws', () => Object.assign(Object.create(Object.defineProperty({}, 'toBSON', trap)), { id: 'n' })],
         ]
 
         for (let [nm, make] of odds) {
@@ -234,34 +205,60 @@ describe('unit-keyname', function() {
 
         it('the object of the caller is left as it was (no id, no _id added)', async function() {
             let { w } = await mk()
-            let row = new Tagged({ v: 1 })
+            let row = new WithToBSON({ v: 1 })
             await rej(w.insert([row]))
             await rej(w.insertBulk([row]))
             await w.save([row])
             assert.deepEqual(Object.getOwnPropertyNames(row), ['v'])
         })
 
-        it('toBSON whose accessor gives a function only after the first reading: judged by the copy, which is what would be sent', async function() {
-            let { f, w } = await mk()
-            let msg = 'invalid data: not an object at [data[0]]'
-            let make = () => {
-                let n = 0
-                return Object.defineProperty({ id: 'n' }, 'toBSON', {
-                    get: () => (n++ === 0 ? undefined : () => ({ id: 'other' })),
-                    enumerable: true,
-                })
+        it('own toBSON whose accessor gives a function only at some readings: what the copy holds is what is judged and stored', async function() {
+            //at, 第幾次讀取時交出函數; 複本所得為函數者拒絕, 否則存入複本之值, 兩者必居其一, 不得存入toBSON所回傳之內容
+            for (let at of [0, 1, 2, 3, 4]) {
+                for (let op of ['insert', 'insertBulk', 'save']) {
+                    let { f, w } = await mk()
+                    let n = 0
+                    let row = Object.defineProperty({ id: 'n' }, 'toBSON', {
+                        get: () => (n++ === at ? () => ({ id: 'other' }) : 'v'),
+                        enumerable: true,
+                    })
+                    let r = await w[op]([row]).then((v) => (op === 'save' ? v[0].err : undefined), (err) => err.message)
+                    if (r === undefined) {
+                        assert.deepEqual(f.rows(N), [{ id: 'n', toBSON: 'v' }], `${op} ${at}`)
+                    }
+                    else {
+                        assert.equal(r, 'invalid data: not an object at [data[0]]', `${op} ${at}`)
+                        assert.equal(f.nConn(), 0)
+                    }
+                }
             }
-            assert.equal((await rej(w.insert([make()]))).message, msg)
-            assert.equal((await rej(w.insertBulk([make()]))).message, msg)
-            assert.equal((await w.save([make()]))[0].err, msg)
-            assert.equal(f.nConn(), 0)
+        })
+
+        it('a toBSON accessor on the prototype is not run and does not matter: the own fields are stored', async function() {
+            for (let enumerable of [true, false]) {
+                for (let op of ['insert', 'insertBulk', 'save']) {
+                    let { f, w } = await mk()
+                    let n = 0
+                    let proto = Object.defineProperty({}, 'toBSON', {
+                        get() {
+                            n++
+                            throw new Error('getter TRAP')
+                        },
+                        configurable: true,
+                        enumerable,
+                    })
+                    await w[op]([Object.assign(Object.create(proto), { id: 'n' })])
+                    assert.deepEqual(f.rows(N), [{ id: 'n' }])
+                    assert.equal(n, 0)
+                }
+            }
         })
 
         it('autoGenPk false, save: such a row without id is ok 0 and does not reject the batch', async function() {
             let f = await fakeMongod()
             fs.push(f)
             let w = WOrm({ url: f.url, db: 'worm', cl: 't', autoGenPk: false })
-            assert.deepEqual((await w.save([{ id: 'a' }, new Map(), null])).map((v) => v.ok), [1, 0, 0])
+            assert.deepEqual((await w.save([{ id: 'a' }, new WithToBSON({}), new WithToBSON({ id: 5 })])).map((v) => v.ok), [1, 0, 0])
             assert.deepEqual(f.rows(N), [{ id: 'a' }])
         })
 
@@ -345,10 +342,10 @@ describe('unit-keyname', function() {
             assert.equal((await rej(w.insert({ id: '1', _id: 1, v: '\ud800' }))).message, 'invalid data: string contains lone surrogate at [data[0].v]')
         })
 
-        it('a hidden _id is found even if a later row is not an object', async function() {
+        it('a hidden _id together with a later row that is not an object: the shape of the rows is reported first', async function() {
             let { f, w } = await mk()
-            for (let op of ['insert', 'insertBulk']) {
-                assert.equal((await rej(w[op]([hidden({ id: '1' }, 'k9'), null]))).message, 'invalid data: key is reserved at [data[0]._id]')
+            for (let op of ['insert', 'insertBulk', 'save']) {
+                assert.equal((await rej(w[op]([hidden({ id: '1' }, 'k9'), null]))).message, 'invalid data[1]: must be an object')
             }
             assert.equal(f.nConn(), 0)
         })
@@ -381,18 +378,25 @@ describe('unit-keyname', function() {
             assert.equal(f.nConn(), 0)
         })
 
-        it('a row without _id whose inherited accessor throws: its own error, not reported as _id', async function() {
-            let { f, w } = await mk()
-            let row = Object.create(Object.defineProperty({}, 'id', {
-                get() {
-                    throw new Error('getter TRAP')
-                },
-                configurable: true,
-            }))
-            for (let op of ['insert', 'insertBulk']) {
-                assert.equal((await rej(w[op]([Object.assign(Object.create(row), { v: 1 })]))).message, 'getter TRAP')
+        it('an id accessor on the prototype is not run: the row counts as given without id', async function() {
+            for (let enumerable of [true, false]) {
+                let n = 0
+                let proto = Object.defineProperty({}, 'id', {
+                    get() {
+                        n++
+                        throw new Error('getter TRAP')
+                    },
+                    configurable: true,
+                    enumerable,
+                })
+                for (let op of ['insert', 'insertBulk', 'save']) {
+                    let { f, w } = await mk()
+                    await w[op]([Object.assign(Object.create(proto), { v: 1 })])
+                    let [r] = f.rows(N)
+                    assert.deepEqual([typeof r.id, r.v], ['string', 1])
+                }
+                assert.equal(n, 0)
             }
-            assert.equal(f.nConn(), 0)
         })
 
         it('an input that throws while being read is still reported as unreadable', async function() {

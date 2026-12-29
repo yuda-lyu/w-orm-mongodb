@@ -54,8 +54,9 @@ add('outErr-wraps-own', (s) => once(s, 'return ours.has(err) ? err : diag.err(ma
 add('ownErr-not-registered', (s) => once(s, 'ours.add(e)\n        return e', 'return e'))
 add('cvFind-not-registered', (s) => once(s, 'ours.add(err)', 'void err'))
 add('procPk-raw-error', (s) => once(s, 'throw ownErr(`invalid data[${k}].id, autoGenPk is false`)', 'throw new Error(`invalid data[${k}].id, autoGenPk is false`)'))
-add('procDocs-raw-error', (s) => nth(s, 'throw ownErr(msg)', 'throw new Error(msg)', 1))
-add('insertGfs-msg-raw-error', (s) => nth(s, 'throw ownErr(msg)', 'throw new Error(msg)', 2))
+add('assertRows-raw-error', (s) => nth(s, 'throw ownErr(msg)', 'throw new Error(msg)', 1))
+add('procDocs-raw-error', (s) => nth(s, 'throw ownErr(msg)', 'throw new Error(msg)', 2))
+add('insertGfs-msg-raw-error', (s) => nth(s, 'throw ownErr(msg)', 'throw new Error(msg)', 3))
 add('insertGfs-u8a-raw-error', (s) => once(s, 'throw ownErr(`invalid data[${k}].u8a`)', 'throw new Error(`invalid data[${k}].u8a`)'))
 ;['select', 'delAll', '_findGfs', 'delAllGfs'].forEach((f, k) => add(`cvFind-raw-${f}`, (s) => nth(s, 'find = cvFind(find)', 'find = cvOrmFind(find)', k + 1)))
 
@@ -82,7 +83,8 @@ add('undo-raw-error', (s) => once(s, 'throw ownErr(\'can not undo partial insert
 //第557項A3(2026-11-20 oro557d4)起cloneData之複製處拋錯者不轉出外來值(回null, 由呼叫端走固定詞彙), 不再有diag.err之遮罩站點; 變異改為「複製處之外來值原樣往外拋」須被unit-diagwire S4殺死
 add('cloneData-foreign-rethrown', (s) => once(s, 'catch (err) {\n            return null\n        }', 'catch (err) {\n            throw err\n        }'))
 FNS.forEach((f, k) => add(`close-bypass-${f}`, (s) => once(s, `await closeClient(client, '${f}')`, 'await client.close()')))
-;['insert', 'insertBulk', 'save', 'del'].forEach((f, k) => add(`clone-bypass-${f}`, (s) => nth(s, 'data = cloneData(data)', 'data = cloneDeep(data)', k + 1)))
+;['insert', 'insertBulk', 'save'].forEach((f, k) => add(`clone-bypass-${f}`, (s) => nth(s, 'data = cloneData(data, true)', 'data = cloneDeep(data)', k + 1)))
+add('clone-bypass-del', (s) => once(s, 'data = cloneData(data)', 'data = cloneDeep(data)'))
 
 //E. 宣告
 add('secrets-empty', (s) => once(s, 'secrets: getDiagSecrets({ urls: [url] }),', 'secrets: getDiagSecrets({}),'))
@@ -124,7 +126,9 @@ let runOne = (m) => new Promise((resolve) => {
         resolve({ name: m.name, status: 'NOT-APPLIED', info: 'no change' })
         return
     }
-    fs.copyFileSync(path.join(ROOT, 'src/cloneRows.mjs'), path.join(dir, 'src/cloneRows.mjs'))
+    for (let f of fs.readdirSync(path.join(ROOT, 'src'))) {
+        fs.copyFileSync(path.join(ROOT, 'src', f), path.join(dir, 'src', f))
+    }
     fs.writeFileSync(path.join(dir, 'src/WOrmMongodb.mjs'), out)
     for (let f of TESTS) {
         fs.copyFileSync(path.join(ROOT, 'test', f), path.join(dir, 'test', f))

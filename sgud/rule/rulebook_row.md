@@ -23,12 +23,12 @@
 
 1. 同一物件於一批內出現多次而未帶主鍵者(`[row, row]`),各自補主鍵,為多列.帶主鍵者即同批同主鍵,依各函數既有之處置.
 2. 同一物件既為某列、又為他列之欄值者,欄值不得被補上 `id`、`_id`.
-3. 作法為逐元素各自深拷貝(`cloneData`):`cloneDeep` 對整個陣列只呼叫一次時,重複出現之物件於複本內仍為同一物件,`procPk`、`setRids` 寫入其一即改到其他.
-4. 各元素以 `cloneDeep([v])[0]` 複製,不用 `cloneDeep(v)`:後者對頂層之函數與 `Error` 回傳空物件,會使 `error` 事件所收之資料與輸入不同.
-5. 以 `Array.isArray` 判定是否逐元素,與 `cloneDeep` 之內部判定相同;標籤偽造為陣列之物件仍整個複製.
-6. **寫入者為呼叫當下之位元組**:`Buffer`、`SharedArrayBuffer` 與 lodash 不複製之型別陣列另行複製(`src/cloneRows.mjs`,與 w-orm-lmdb 同).不得只靠 `cloneDeep`:打包後之 `dist` 內,lodash 得見 `exports` 與 `module` 而改以 `buffer.slice()` 複製 `Buffer`,與原值共用記憶體;呼叫後才改動者會存入改後之值(2026-12-27 修正,晚於 1.2.89).直接使用 `src` 時不共用,故測試須於子行程造出打包後之條件(`test/unit-bufcopy.test.mjs`).`insertGfs` 之 `u8a` 刻意不複製(大量數據之成本),README 載明完成前不得改動.
+3. 作法為逐元素各自深拷貝(`cloneData` → `src/copyRows.mjs` → `src/cloneRows.mjs`):對整個陣列只複製一次時,重複出現之物件於複本內仍為同一物件,`procPk`、`setRids` 寫入其一即改到其他.
+4. 各元素以 `[v]` 複製後取 `[0]`,不直接複製 `v`:lodash 對頂層之函數與 `Error` 回傳空物件,會使不是物件之元素被當成一列(R-ROWSHAPE-01).
+5. 是否逐元素只看 `Array.isArray`;不在陣列內之一列先放入陣列.`cloneData` 一律回傳陣列.
+6. **寫入者為呼叫當下之位元組**:`Buffer`、型別陣列、`ArrayBuffer`、`SharedArrayBuffer` 以內部槽判定,一律由 wsemi `cloneData` 複製(`src/cloneRows.mjs`),緩衝區已分離者整批拒絕(R-OWNDATA-01).不得只靠 `cloneDeep`:打包後之 `dist` 內,lodash 得見 `exports` 與 `module` 而改以 `buffer.slice()` 複製 `Buffer`,與原值共用記憶體;呼叫後才改動者會存入改後之值(2026-12-27 修正,晚於 1.2.89).直接使用 `src` 時不共用,故測試須於子行程造出打包後之條件(`test/unit-bufcopy.test.mjs`).`insertGfs` 之 `u8a` 刻意不複製(大量數據之成本),README 載明完成前不得改動.
 
-**盤點指令**:`cloneDeep\(` 於 `src/WOrmMongodb.mjs` 1(`emitChange`);`cloneRows\(data\)` 1(`cloneData`);`data = cloneData\(data\)` 4.新增會寫入呼叫端之列之入口,須經 `cloneData` 或逐筆展開.
+**盤點指令**:`cloneDeep\(` 於 `src/WOrmMongodb.mjs` 1(`emitChange`);`copyRows\(` 1(`cloneData`);`cloneData\(data, true\)` 3(`insert`、`insertBulk`、`save`,R-BADDATE-01)與 `cloneData\(data\)` 1(`del`).新增會寫入呼叫端之列之入口,須經 `cloneData` 或逐筆展開.
 
 **變異**:`cloneData` 改回整個複製,32 案轉紅;四個入口逐一改回,`insert` 13、`insertBulk` 12、`save` 8 案轉紅,`del` 為等價(不補主鍵,不改列);`cloneDeep(v)` 1 案轉紅.
 
@@ -58,10 +58,10 @@
    - `insertGfs`:整批 `reject`,`autoGenPk` 為 `true` 者為 `invalid data[0].u8a`,為 `false` 者先因沒有主鍵.
    - `del`、`delGfs`:該筆 `ok: 0`,`invalid id: not a string at [data[0].id]`.
 2. 其餘「無數據」之形態不變:不在陣列內之 `{}`、`[]`、`[null]`、`[undefined]`、`['']`、`[NaN]`、`[[]]`、只有一個空位之陣列、不是物件亦不是陣列者.
-3. 判定集中於 `hasRows`:先以 `iseobj`、`isearr` 判定,兩者皆為 `false` 才看是否為長度 1 而元素為物件之陣列.不得於六個入口各自判定.
+3. 判定集中於 `src/hasRows.mjs`:是否為陣列只看 `Array.isArray`,是否為一列看 `isRow`(R-ROWSHAPE-01).不得於六個入口各自判定.
 4. `hasRows` 讀取時拋錯者回 `false`,由其後之 `isUnreadable` 分辨(R-READABLE-01);`hasRows` 內不放探針.
 
-**盤點指令**:`hasRows\(` 7(定義 1,呼叫 6);`iseobj\(data\) \|\| isearr\(data\)` 1(`hasRows` 內).
+**盤點指令**:`hasRows\(` 6(六個入口各 1;定義於 `src/hasRows.mjs`);`iseobj\(data\)|isearr\(data\)` 0.
 
 **變異**:六入口逐一改回原判斷,各 7 至 14 案轉紅;放寬為「陣列長度 1 即是」「不在陣列內之 `{}` 亦是」,各 6 案轉紅;去除 `hasRows` 之 `catch`,1 案轉紅.
 

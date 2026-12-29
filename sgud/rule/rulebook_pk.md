@@ -64,7 +64,7 @@
 **規則句**
 
 1. **主鍵只認自有可列舉之資料屬性**:列之 `id` 為**繼承**(原型鏈上,不論值之型別)或**自有不可列舉**者視為未帶:`autoGenPk` 開則補新主鍵(`setPk`:一律以 `Object.defineProperty` 設為自有可列舉資料屬性〔`writable`/`enumerable`/`configurable` 皆真,同賦值所建〕,**不用賦值**——原型之 `id` 為 frozen 或只有 getter 時,嚴格模式賦值拋 `TypeError`;`setPk` 內不查描述子〔呼叫端已判定未帶〕;非物件之列於補主鍵之前已拒收,見 R-ROWOBJ-01)、關則照既有之「未帶」處置(整批 reject `invalid data[<k>].id, autoGenPk is false`,`save` 亦同)。
-2. **判定不得多讀有效輸入**:先以既有路徑取值(`v.id`、`get(v, 'id')`),值為未帶即短路;只有值為「給了」才查描述子(`Object.prototype.propertyIsEnumerable.call(v, 'id')`,不呼叫 getter)。`procPk`:`id === undefined || null || '' || !isOwnPk(v)`;`getDelPk`:`chkPk(id, 0) === null && !isOwnPk(v)`(有效字串才查,已為無效之值〔繼承空字串、數字〕沿用原訊息)。
+2. **判定不得多讀有效輸入,亦不得執行繼承之存取器**(後半 2026-12-29 增,R-OWNDATA-01)。`procPk` 讀複本之 `v.id`(繼承之存取器已遮蔽),值為未帶即短路,給了才查描述子(`Object.prototype.propertyIsEnumerable.call(v, 'id')`,不呼叫 getter):`id === undefined || null || '' || !isOwnPk(v)`。`getDelPk` 對自有可列舉者讀其值;其餘以 `peek` 取資料屬性之值,有效字串者視為未給,已為無效之值〔繼承空字串、數字〕沿用原訊息。`Proxy` 之任何讀取皆執行其陷阱,且只有讀取其值才知是否可讀(拋錯者整批拒絕),故先讀值一次,值有效者才查描述子。
 3. **`del`/`delGfs`**:繼承之主鍵(含自有不可列舉)視為未給主鍵,該筆 `ok:0` 附既有之無效主鍵訊息 `invalid id: not a string at [data[<k>].id]`,每筆一次 `error` 事件,同批皆不合格不連線,**不得刪除庫內同值之列/檔案**;`save` 不得以繼承值覆寫或 upsert 同值之列;`insert`/`insertBulk` 不得因繼承值而寫入無 `id` 欄之列。
 4. `selectByPk`/`selectByPkGfs` 收純量,不適用(測試釘住傳列物件回 `null`、不連線、不發事件)。
 5. **非主鍵欄之繼承可列舉欄位**:既有處置不變(BSON 只存自有可列舉屬性,繼承欄位不寫入;不在本規則範圍,測試釘住)。

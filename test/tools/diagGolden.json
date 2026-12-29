@@ -245,14 +245,12 @@
           {
             "id": "a1",
             "name": "n1",
-            "value": 1,
-            "_id": "OID"
+            "value": 1
           },
           {
             "id": "a2",
             "name": "n2",
-            "value": 2,
-            "_id": "OID"
+            "value": 2
           }
         ],
         {
@@ -267,8 +265,7 @@
         [
           {
             "id": "a1",
-            "name": "dup",
-            "_id": "OID"
+            "name": "dup"
           }
         ],
         {
@@ -283,8 +280,7 @@
         [
           {
             "id": "a1",
-            "name": "dup",
-            "_id": "OID"
+            "name": "dup"
           }
         ],
         "E11000 duplicate key error collection: worm.diag index: id_1 dup key: { id: \"a1\" }"
@@ -295,13 +291,11 @@
         [
           {
             "id": "b1",
-            "name": "bk1",
-            "_id": "OID"
+            "name": "bk1"
           },
           {
             "id": "b2",
-            "name": "bk2",
-            "_id": "OID"
+            "name": "bk2"
           }
         ],
         {
@@ -316,13 +310,11 @@
         [
           {
             "id": "c1",
-            "name": "ok",
-            "_id": "OID"
+            "name": "ok"
           },
           {
             "id": "GENID",
-            "name": "empty id",
-            "_id": "OID"
+            "name": "empty id"
           }
         ],
         {
@@ -1642,14 +1634,12 @@
           {
             "id": "a1",
             "name": "n1",
-            "value": 1,
-            "_id": "OID"
+            "value": 1
           },
           {
             "id": "a2",
             "name": "n2",
-            "value": 2,
-            "_id": "OID"
+            "value": 2
           }
         ],
         {
@@ -1664,8 +1654,7 @@
         [
           {
             "id": "a1",
-            "name": "dup",
-            "_id": "OID"
+            "name": "dup"
           }
         ],
         {
@@ -1680,8 +1669,7 @@
         [
           {
             "id": "a1",
-            "name": "dup",
-            "_id": "OID"
+            "name": "dup"
           }
         ],
         "E11000 duplicate key error collection: worm.diag index: id_1 dup key: { id: \"a1\" }"
@@ -1692,13 +1680,11 @@
         [
           {
             "id": "b1",
-            "name": "bk1",
-            "_id": "OID"
+            "name": "bk1"
           },
           {
             "id": "b2",
-            "name": "bk2",
-            "_id": "OID"
+            "name": "bk2"
           }
         ],
         {
@@ -1713,13 +1699,11 @@
         [
           {
             "id": "c1",
-            "name": "ok",
-            "_id": "OID"
+            "name": "ok"
           },
           {
             "id": "GENID",
-            "name": "empty id",
-            "_id": "OID"
+            "name": "empty id"
           }
         ],
         {

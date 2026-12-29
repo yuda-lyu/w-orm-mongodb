@@ -57,10 +57,12 @@ import get from 'lodash-es/get.js'
 import map from 'lodash-es/map.js'
 import omit from 'lodash-es/omit.js'
 import size from 'lodash-es/size.js'
+import sumBy from 'lodash-es/sumBy.js'
 import chkOrmData from 'wsemi/src/chkOrmData.mjs'
 import chkOrmStr from 'wsemi/src/chkOrmStr.mjs'
 import chkReadable from 'wsemi/src/chkReadable.mjs'
 import cvOrmFind from 'wsemi/src/cvOrmFind.mjs'
+import evEmit from 'wsemi/src/evEmit.mjs'
 import evem from 'wsemi/src/evem.mjs'
 import genPm from 'wsemi/src/genPm.mjs'
 import genIDSeq from 'wsemi/src/genIDSeq.mjs'
@@ -69,15 +71,17 @@ import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import isarr from 'wsemi/src/isarr.mjs'
 import isearr from 'wsemi/src/isearr.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
+import isProxy from 'wsemi/src/isProxy.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
 import isu8arr from 'wsemi/src/isu8arr.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
-import cloneRows from './cloneRows.mjs'
+import { isDetached } from './cloneRows.mjs'
+import copyRows, { chkRows, peek } from './copyRows.mjs'
+import hasRows, { isRow } from './hasRows.mjs'
 import { chkOpt, getLoc } from './chkStoreOpt.mjs'
 
 
@@ -90,7 +94,7 @@ import { chkOpt, getLoc } from './chkStoreOpt.mjs'
  * 因主鍵為資料之身分，給了錯值而換成新id寫入，事後無從對應；此拒絕不隨opt.autoGenPk改變。
  * 主鍵只認自有可列舉之資料屬性(R-PKOWN-01，w-orm系列一致)：列之id為繼承(原型鏈上，如Object.create({ id })、類別原型上之getter、frozen原型，不論繼承值之型別)或自有不可列舉者視為未帶：
  * insert、insertBulk、save、insertGfs於opt.autoGenPk為true時補新主鍵(以Object.defineProperty定義為自有可列舉之資料屬性，遮蔽原型上之值)，為false時照既有之未帶處置(整批reject)；
- * del、delGfs視為未給主鍵(該筆ok為0，invalid id: not a string at [data[k].id])，不得以原型上之值刪除庫內同值之列。判定先以既有路徑取值，值為未帶即短路，只有值為給了才查描述子(不呼叫存取器)。
+ * del、delGfs視為未給主鍵(該筆ok為0，invalid id: not a string at [data[k].id])，不得以原型上之值刪除庫內同值之列。判定時不執行原型上之存取器。
  * selectByPk、selectByPkGfs收純量，不適用；非主鍵欄之繼承欄位之處置不變(BSON只存自有可列舉屬性，不在本規則範圍)。
  * opt.autoGenPk為false時套件一律不產生id，未帶id者以reject拋出，且id之唯一性與格式皆由呼叫端自負。
  *
@@ -102,9 +106,19 @@ import { chkOpt, getLoc } from './chkStoreOpt.mjs'
  * 錯誤訊息為固定詞彙、不回顯值，如invalid id: string contains lone surrogate at [data[1].id]、invalid data: string contains lone surrogate at [data[1].meta.tags[0]]。
  * 詳見README之字串良構檢核。
  *
- * 寫入之列須為一般物件(R-ROWOBJ-01)：insert、insertBulk、save之各筆，標籤不是[object Object]者(null、數字、字串、陣列、函數、Date、Map、帶Symbol.toStringTag之類別實例等)與帶可呼叫之toBSON者(自有或繼承)不收，
- * 因其寫入之內容不是本套件所檢核之欄位(Map為其項目，帶toBSON者為其回傳值)；insert與insertBulk整批reject且不連線，save該筆ok為0，訊息為invalid data: not an object at [data[k]]。沒有toBSON之類別實例照收，只存其自有可列舉之欄位。
+ * 資料之形狀(R-ROWSHAPE-01，w-orm系列一致)：是否為陣列只看Array.isArray；insert、insertBulk、save之陣列內有不是物件之元素(null、數字、字串、陣列、函數、Date、Map等)者整批reject且不連線，
+ * 訊息為invalid data[k]: must be an object(k為索引最小者)，先於主鍵之檢核，與opt.autoGenPk無關；del與delGfs為該筆ok為0。類別實例與帶自訂Symbol.toStringTag之物件，有自有可列舉之欄位者即為一列。
  * 陣列只有1筆而該筆為null、undefined、空字串、NaN或空陣列者視為無數據，不在此列。
+ * 帶可呼叫之toBSON者(自有或繼承)不收(R-ROWOBJ-01)，因其寫入之內容為toBSON之回傳值而不是本套件所檢核之欄位；insert與insertBulk整批reject且不連線，save該筆ok為0，訊息為invalid data: not an object at [data[k]]。
+ *
+ * 只存自有可列舉之欄位(R-OWNDATA-01，w-orm系列一致)：原型上之存取器不執行亦不寫入，檢核通過之值即寫入之值；自有之存取器存入其回傳之值。
+ *
+ * 無效之Date(R-BADDATE-01)：insert、insertBulk、save之資料內(含巢狀物件與陣列元素)之無效Date存為null；條件(find)內之無效Date照舊整批reject。
+ *
+ * 函數返回後即可改動所傳入之物件(R-SNAPSHOT-01)：資料、條件、主鍵與選項皆於返回前複製或取值完畢，其後之改動不影響該次操作；惟insertGfs之u8a不另行複製，須待操作結束後才可改動。
+ *
+ * 事件(R-EVSEND-01)：change於操作整批成功後發出(含0筆異動；實際筆數看res)，error於操作失敗時發出；事件之data不含資料庫內部欄位_id，可原樣再交給save、insert(R-EVRES-01)。
+ * 每個訂閱函數皆會被呼叫；訂閱函數拋錯，或其回傳之原生promise被reject者，各輸出一次診斷，不影響操作之結果與其他訂閱函數。
  *
  * 輸入之列(w-orm系列一致)：陣列之每個元素各為一列，同一物件於一批內出現多次而未帶id者各自補主鍵(R-ROWUNIT-01)；
  * 陣列只有1筆而該筆為沒有自有可列舉欄位之物件者([{}])為一列沒有主鍵之資料，處置同較長陣列內之同一元素，不視為無數據，不在陣列內之單一{}仍為無數據(R-EMPTYROW-01)。
@@ -126,18 +140,18 @@ import { chkOpt, getLoc } from './chkStoreOpt.mjs'
  * insert、insertBulk、save、del、insertGfs、delGfs之data不可讀者整批reject(error事件於reject前恰發一次，不連線、不寫入、不刪除)，訊息為固定詞彙invalid data: must be a readable value，
  * 不含原例外文字、不回顯值；insert之option與option.returnList、save之option與option.autoInsert不可讀者亦同(invalid option: must be a readable value、invalid option.returnList: …、invalid option.autoInsert: …)；
  * selectByPk、selectByPkGfs之pk不可讀者整批reject(invalid pk: must be a readable value，error事件於reject前恰發一次，不連線)；
- * insertGfs之u8a不可讀者訊息為invalid data[k].u8a: must be a readable value；建構時opt、opt.autoGenPk、opt.url、opt.db、opt.cl不可讀者同步throw(invalid opt: …、invalid opt.&lt;名>: must be a readable value)。
+ * insertGfs之u8a不可讀者(含緩衝區已分離者)訊息為invalid data[k].u8a: must be a readable value；建構時opt、opt.autoGenPk、opt.url、opt.db、opt.cl不可讀者同步throw(invalid opt: …、invalid opt.&lt;名>: must be a readable value)。
  * 容器可讀而其成員為拋錯之存取器者(opt.url、opt.db、opt.cl、opt.autoGenPk、option.returnList、option.autoInsert、長度為1之陣列data而[0]為存取器)於讀取處之try內捕捉，同樣轉為上列固定詞彙，不含存取器所拋之原例外文字(該文字由呼叫端之物件決定，可能含機敏字串)；
  * 容器本身不可讀者(option、opt為已撤銷之Proxy等)以容器名(invalid option: …、invalid opt: …)。
  * 資料內部之巢狀不可讀值(如id、欄位、陣列其後之元素、u8a為已撤銷之Proxy或拋錯之存取器，於複製處拋錯者)與頂層不可讀走同一通道：整批reject固定詞彙invalid data: must be a readable value，error事件恰一次(數據參數null)，不補值、不連線、不寫入、不刪除；
- * 複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
- * insertGfs、delGfs之id為不可讀之值者(非自有存取器，如已撤銷之Proxy)亦同(不再為invalid id: not a string)。範圍只到複製處為止：複製之後讀取原型上之存取器、繼承之存取器等所拋者仍為外來錯誤(經outErr遮除憑證)，不在此列。
+ * 複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(緩衝區已分離之位元組、原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
+ * insertGfs、delGfs之id為不可讀之值者(非自有存取器，如已撤銷之Proxy)亦同(不再為invalid id: not a string)。
  * 入口階段之不可讀拒絕之error事件，數據參數一律為null；其後之整批拒絕與逐筆失敗之數據參數不變。
  * 可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設；opt、opt.url、opt.db、opt.cl者見上方決定儲存位置之設定。
  * select、delAll、delAllGfs之find不可讀者依條件(find)白名單以invalid find整批reject。
  * 詳見README之破壞性變更。
  *
- * 診斷輸出(R-DIAG-01)：本套件只於不影響操作結果之失敗時自行輸出：change與error事件之訂閱函數拋錯、關閉連線失敗，以及清除部分寫入失敗(操作以固定詞彙reject，此處補記清除之錯誤)。遮罩與輸出由wsemi之getDiag單一擁有，
+ * 診斷輸出(R-DIAG-01)：本套件只於不影響操作結果之失敗時自行輸出：change與error事件之訂閱函數拋錯(含其回傳之原生promise被reject)、關閉連線失敗，以及清除部分寫入失敗(操作以固定詞彙reject，此處補記清除之錯誤)。遮罩與輸出由wsemi之getDiag單一擁有，
  * 預設只輸出固定標籤與不含個資之摘要(操作別、錯誤類別與機器代碼)，不輸出訂閱函數所拋錯誤之訊息、堆疊與其中的資料值、id等。
  * opt.logDetail為true時改輸出標籤與遮罩後之細節(訂閱函數所拋之錯誤)，opt.funLog為函數時改交給它(label, safe, detail)、不寫console；
  * 細節中之連線字串與帳密(opt.url內之帳號、密碼、查詢參數中名稱含pass/pwd/secret/token/credential/user者之值等)一律以***取代，規則見wsemi之getDiag、getDiagSecrets。
@@ -409,22 +423,22 @@ function WOrmMongodb(opt = {}) {
 
 
     /**
-     * 深拷貝使用端輸入之數據，與外部使用數據脫勾
-     * 註: 陣列逐元素各自複製(R-ROWUNIT-01)：整個陣列一次複製時，同一物件於陣列內出現多次者其複本仍為同一物件，補上主鍵與_id即改到他列，或改到以該物件為巢狀值之列；
-     * 各元素包一層陣列再複製，因cloneDeep對頂層之函數與Error回傳空物件，對陣列內者才保留原值；以Array.isArray判定，同cloneDeep之內部判定
-     * 註: 位元組值(Buffer等)亦為獨立之複本，令寫入者為呼叫當下之值；打包後之dist內cloneDeep複製Buffer時與原值共用記憶體，故不得只用cloneDeep(R-ROWUNIT-01第6點，見cloneRows.mjs)
+     * 深拷貝使用端輸入之數據，與外部使用數據脫勾，一律回傳陣列
+     * 註: 陣列逐元素各自複製(R-ROWUNIT-01)：整個陣列一次複製時，同一物件於陣列內出現多次者其複本仍為同一物件，補上主鍵與_id即改到他列，或改到以該物件為巢狀值之列
+     * 註: 複本內繼承之存取器皆已遮蔽(R-OWNDATA-01)，故其後之檢核、補主鍵與序列化不執行使用端之程式，檢核所見即寫入之值；自有之存取器於複製時讀取一次
+     * 註: 位元組值亦為獨立之複本，緩衝區已分離者拋錯(見cloneRows.mjs)
      * 註: 使用端物件之存取器與Proxy陷阱於複製時執行(資料內之id、欄位、巢狀值、陣列其後之元素為已撤銷之Proxy或拋錯之存取器等)，
-     * 複製處不分辨拋錯之原因(含可讀而無法複製者，如原型為null之Date、過深之巢狀)，一律視為不可讀而回傳null，由呼叫端以rejectUnreadable(固定詞彙invalid data: must be a readable value)
+     * 複製處不分辨拋錯之原因(含可讀而無法複製者，如原型為null之Date、過深之巢狀、已分離之緩衝區)，一律視為不可讀而回傳null，由呼叫端以rejectUnreadable(固定詞彙invalid data: must be a readable value)
      * 走與頂層不可讀相同之通道(error事件恰一次、數據參數為null後reject、不連線、不寫入、不刪除)；拋出之原例外為外來值，其文字不轉出
-     * 註: 範圍只到複製處為止；複製之後讀取原型上之存取器、繼承之存取器等所拋者，屬外來錯誤診斷出口(經outErr遮除憑證)，不在此列(見規則帳本R-READABLE-01之已知限制)
      *
      * @ignore
      * @param {Object|Array} data 輸入數據物件或陣列
-     * @returns {Object|Array|null} 回傳複本，複製失敗回傳null
+     * @param {Boolean} [bNullDate=false] 輸入是否將無效之Date改為null布林值(R-BADDATE-01)，供寫入之函數使用
+     * @returns {Array|null} 回傳各列複本之陣列，複製失敗回傳null
      */
-    function cloneData(data) {
+    function cloneData(data, bNullDate = false) {
         try {
-            return cloneRows(data)
+            return copyRows(data, bNullDate)
         }
         catch (err) {
             return null
@@ -451,7 +465,8 @@ function WOrmMongodb(opt = {}) {
 
 
     /**
-     * 發出change事件，訂閱函數拋錯不得影響本次操作之結果，故另包try並自行吞掉
+     * 發出change事件，操作整批成功後發出(含0筆異動，實際筆數看res)
+     * 註: 經wsemi之evEmit派發(R-EVSEND-01)：每個訂閱函數皆會被呼叫，其同步拋錯與回傳之Promise被拒絕者各輸出診斷一次，不影響本次操作之結果
      * 註: res傳複本，訂閱函數改寫之不影響操作之回傳值；無訂閱者時不發出亦不複製
      *
      * @ignore
@@ -461,13 +476,12 @@ function WOrmMongodb(opt = {}) {
      * @returns {undefined} 無回傳值
      */
     function emitChange(mode, data, res) {
-        try {
-            if (ee.listenerCount('change') > 0) {
-                ee.emit('change', mode, data, cloneDeep(res))
-            }
-        }
-        catch (err) {
-            diag('change handler threw', { mode, ...diag.brief(err) }, () => err, 'log')
+        if (ee.listenerCount('change') > 0) {
+            evEmit(ee, 'change', [mode, data, cloneDeep(res)], {
+                funError: (err) => {
+                    diag('change handler threw', { mode, ...diag.brief(err) }, () => err, 'log')
+                },
+            })
         }
     }
 
@@ -475,7 +489,7 @@ function WOrmMongodb(opt = {}) {
     /**
      * 發出error事件，操作發生錯誤時發出，錯誤訊息一律轉為字串
      * 註: 事件僅為附加通知，所送出之資訊必另有正規管道——整批性錯誤經Promise.reject，逐筆失敗經該筆之err欄位
-     * 註: 訂閱函數拋錯不得影響本次操作之結果，故另包try並自行吞掉
+     * 註: 派發方式同emitChange
      * 註: err為各站點交來之值，外來值(驅動、後端、使用端程式拋出者)已於站點經outErr或outMsg遮除憑證，本套件自身之固定詞彙錯誤原樣；本函數不再遮罩
      * (其同時收自身之固定詞彙錯誤，一律遮罩會把固定字串挖空而讓缺口反推短密碼)；data為呼叫端輸入，屬回傳契約
      * 註: err為mkReadErr建立者(呼叫端給的值不可讀而於入口階段拒絕)時，數據參數一律為null(不把不可讀之值交給訂閱函數)；入口階段之後之整批拒絕與逐筆失敗之數據參數不變
@@ -488,51 +502,49 @@ function WOrmMongodb(opt = {}) {
      * @returns {undefined} 無回傳值
      */
     function emitError(mode, data, err) {
-        try {
-            ee.emit('error', mode, readErrs.has(err) ? null : data, getErrMsg(err))
-        }
-        catch (errEmit) {
-            diag('error handler threw', { mode, ...diag.brief(errEmit) }, () => errEmit, 'log')
-        }
+        evEmit(ee, 'error', [mode, readErrs.has(err) ? null : data, getErrMsg(err)], {
+            funError: (errEmit) => {
+                diag('error handler threw', { mode, ...diag.brief(errEmit) }, () => errEmit, 'log')
+            },
+        })
     }
 
 
     /**
-     * 判定輸入容器(data)是否有數據：有效物件、有效陣列，或唯一元素為沒有自有可列舉欄位之物件之陣列([{}])
-     * 註: 判斷函數isearr視[{}]為空陣列，惟[{}]為一列沒有主鍵之資料(R-EMPTYROW-01)，與較長陣列內之同一元素同處置，故另行判定；不在陣列內之單一{}仍為無數據
-     * 註: 執行至第二段判定時isearr已為false，長度為1而元素為物件者即該元素沒有欄位；讀取時拋錯者回傳false，由其後之isUnreadable分辨
+     * 判定輸入之值是否不可讀(讀取即拋錯)：已撤銷之Proxy、Symbol.toStringTag或陷阱拋錯之物件、陣列length或[0]讀取拋錯者
+     * 註: 自有鍵僅對標籤為[object Object]者讀取(Buffer、型別陣列、String包裝物件等讀自有鍵須展開全部索引鍵，數據量大時成本高且判斷函數本即不讀)
+     * 註: 陣列長度為1者，chkReadable直接讀取[0](存取器會被呼叫一次，同hasRows之讀取條件)，[0]為拋錯之存取器者即判為不可讀
+     * 註: 用於insertGfs、delGfs之id值之探針(無深拷貝階段，id給了而非字串者於判定失敗之分支內才探針，不可讀者與頂層不可讀同一通道)，與isUnreadableData
      *
      * @ignore
-     * @param {*} data 輸入呼叫端給的資料容器
-     * @returns {Boolean} 回傳是否有數據布林值
-     */
-    function hasRows(data) {
-        if (iseobj(data) || isearr(data)) {
-            return true
-        }
-        try {
-            return isarr(data) &amp;&amp; data.length === 1 &amp;&amp; isobj(data[0])
-        }
-        catch (err) {
-            return false
-        }
-    }
-
-
-    /**
-     * 判定輸入容器(data)是否不可讀(讀取即拋錯)：已撤銷之Proxy、Symbol.toStringTag或陷阱拋錯之物件、陣列length或[0]讀取拋錯者
-     * 註: 僅於判斷函數(hasRows，即iseobj、isearr)回false之分支內呼叫(探針置於判斷函數之後，有效輸入不經本函數而不多讀)，
-     * 以分辨[不可讀]與[可讀而型別不符(5、字串、null、{}、[]等，視為無數據)]；讀取範圍為iseobj(標籤為[object Object]者之自有鍵與原型鏈)與isearr(標籤、length與[0])之超集(wsemi之chkReadable)
-     * 註: 自有鍵僅對標籤為[object Object]者讀取(iseobj對其餘標籤不讀鍵；Buffer、型別陣列、String包裝物件等讀自有鍵須展開全部索引鍵，數據量大時成本高且判斷函數本即不讀)
-     * 註: 陣列長度為1者，chkReadable直接讀取[0](存取器會被呼叫一次，同isearr之讀取條件)，[0]為拋錯之存取器者即判為不可讀
-     * 註: 亦用於insertGfs、delGfs之id值之探針(無深拷貝階段，id給了而非字串者於判定失敗之分支內才探針，不可讀者與頂層不可讀同一通道)
-     *
-     * @ignore
-     * @param {*} data 輸入呼叫端給的資料容器
+     * @param {*} v 輸入任意值
      * @returns {Boolean} 回傳是否不可讀布林值
      */
-    function isUnreadable(data) {
-        return chkReadable(data, { ownKeys: isobj(data), elements: 'first' }) !== ''
+    function isUnreadable(v) {
+        return chkReadable(v, { ownKeys: isobj(v), elements: 'first' }) !== ''
+    }
+
+
+    /**
+     * 判定輸入容器(data)是否不可讀
+     * 註: 僅於判斷函數(hasRows)回false之分支內呼叫(探針置於判斷函數之後，有效輸入不經本函數而不多讀)，
+     * 以分辨[不可讀]與[可讀而型別不符(5、字串、null、{}、[]等，視為無數據)]；讀取範圍為hasRows之超集：hasRows另讀帶自訂標籤之物件(或唯一元素)之鍵，故以isRow再讀一次
+     *
+     * @ignore
+     * @param {*} v 輸入呼叫端給的資料容器
+     * @returns {Boolean} 回傳是否不可讀布林值
+     */
+    function isUnreadableData(v) {
+        try {
+            if (isUnreadable(v)) {
+                return true
+            }
+            isRow(Array.isArray(v) &amp;&amp; v.length === 1 ? v[0] : v)
+            return false
+        }
+        catch (err) {
+            return true
+        }
     }
 
 
@@ -556,9 +568,9 @@ function WOrmMongodb(opt = {}) {
     /**
      * 判定單筆數據(已複製之複本)之id是否為自有可列舉之屬性(規則帳本R-PKOWN-01)
      * 註: 主鍵只認自有可列舉之資料屬性；繼承(原型鏈上，如Object.create({ id })或類別原型上之getter、資料屬性，不論繼承值之型別)者視為未帶：
-     * cloneDeep保留原型，故v.id會讀得原型上之值而判為已帶，但BSON序列化只存自有可列舉之屬性，結果為寫入無id欄之列(insert、insertBulk)，
+     * 複本保留原型，故v.id會讀得原型上之資料屬性而判為已帶，但BSON序列化只存自有可列舉之屬性，結果為寫入無id欄之列(insert、insertBulk)，
      * 或以繼承值當查詢條件覆寫、upsert、刪除庫內同值之列(save、del、delGfs)；
-     * 自有不可列舉者於複製時已不被複製(cloneDeep只取自有可列舉鍵)，故於複本上不會出現，delGfs未複製故以本函數兼判之
+     * 複本上之自有不可列舉者為遮蔽繼承之存取器所加(R-OWNDATA-01)，亦視為未帶；delGfs未複製故以本函數兼判之
      * 註: 只在需要分辨時才呼叫(先以既有路徑取值，值為未帶者免查)，且propertyIsEnumerable不呼叫getter、不讀值，不致多讀有效輸入
      *
      * @ignore
@@ -575,8 +587,8 @@ function WOrmMongodb(opt = {}) {
      * 註: 一律以defineProperty定義自有可列舉之資料屬性，遮蔽原型上之值，不得以賦值(v.id = id)：
      * 原型上之id為唯讀(frozen)或僅有getter者，嚴格模式下賦值會拋TypeError，賦值亦會觸發原型上之setter而不產生自有屬性；
      * 呼叫端已判定id為未帶(含值為未帶者)，故此處不查描述子(值為未帶者不查描述子)；
-     * 複本上之自有id(值為undefined、null、空字串)為可設定之資料屬性(cloneDeep與展開所產生)，重新定義即覆寫其值；
-     * 非物件之列於此之前已拒收(isRow)，或已由insertGfs展開為物件
+     * 複本上之自有id(值為undefined、null、空字串，或遮蔽用之不可列舉者)為可設定之資料屬性，重新定義即覆寫其值；
+     * 不是物件之元素於此之前已拒收(assertRows)，或已由insertGfs展開為物件
      *
      * @ignore
      * @param {Object} v 輸入數據物件
@@ -590,20 +602,28 @@ function WOrmMongodb(opt = {}) {
 
     /**
      * 取單筆數據供刪除用之主鍵值(del、delGfs)
-     * 註: 先以既有路徑取值(get)，值為有效字串者才查是否為自有可列舉之屬性；繼承者(含自有不可列舉者)視為未給主鍵，回傳undefined，
-     * 使其後chkPk以既有之固定詞彙invalid id: not a string拒絕，該筆ok為0，不得以原型上之值刪除庫內同值之列(R-PKOWN-01)；
-     * 已為無效者(繼承之空字串、數字等)原樣回傳，沿用原訊息(不多查描述子)
+     * 註: 自有可列舉者讀其值(delGfs未複製，自有之存取器於此讀取)；其餘(繼承、自有不可列舉)不執行存取器而只取資料屬性之值(peek)，
+     * 其值為有效字串者視為未給主鍵而回傳undefined，使其後chkPk以既有之固定詞彙invalid id: not a string拒絕，該筆ok為0，不得以原型上之值刪除庫內同值之列(R-PKOWN-01)；
+     * 已為無效者(繼承之空字串、數字等)原樣回傳，沿用原訊息；
+     * Proxy(僅delGfs)之任何讀取皆執行其陷阱，且只有讀取其值才知是否可讀(拋錯者整批拒絕)，故先讀值一次，值有效者才查描述子
      *
      * @ignore
-     * @param {Object} v 輸入數據物件
-     * @returns {*} 回傳主鍵值，繼承者回傳undefined
+     * @param {*} v 輸入單筆數據，del為複本，delGfs為呼叫端之物件
+     * @returns {*} 回傳主鍵值，未給者回傳undefined
      */
     function getDelPk(v) {
-        let id = get(v, 'id')
-        if (chkPk(id, 0) === null &amp;&amp; !isOwnPk(v)) {
+        if (v === undefined || v === null) {
             return undefined
         }
-        return id
+        if (isProxy(v)) {
+            let id = v.id
+            return chkPk(id, 0) === null &amp;&amp; !isOwnPk(v) ? undefined : id
+        }
+        if (isOwnPk(v)) {
+            return v.id
+        }
+        let id = peek(v, 'id')
+        return chkPk(id, 0) === null ? undefined : id
     }
 
 
@@ -677,48 +697,46 @@ function WOrmMongodb(opt = {}) {
 
 
     /**
-     * 判定單筆寫入數據是否為一般物件(R-ROWOBJ-01)：標籤為[object Object]且無可呼叫之toBSON(自有或繼承)
-     * 註: 驅動序列化時，Map存其項目、帶toBSON者存其回傳值，皆非本套件所檢核與補上id、_id之自有欄位，寫入之內容即未經檢核，失敗時亦無法以_id刪除本批已寫入者；
-     * 標籤非[object Object]者(陣列、函數、Date、帶Symbol.toStringTag之類別實例等)深拷貝不保證產生複本。沒有toBSON之類別實例為一般物件
-     * 註: 判定時拋錯者(toBSON為拋錯之存取器等)回傳false
+     * 檢核整批之各元素皆為一列(R-ROWSHAPE-01)，不合者拋出為整批性錯誤，供insert、insertBulk與save共用
+     * 註: 須先於補主鍵與其他檢核，令其結果與autoGenPk無關
      *
      * @ignore
-     * @param {*} v 輸入單筆數據
-     * @returns {Boolean} 回傳是否為一般物件布林值
+     * @param {Array} data 輸入已複製之數據陣列
+     * @returns {undefined} 無回傳
      */
-    function isRow(v) {
-        try {
-            return isobj(v) &amp;&amp; typeof v.toBSON !== 'function'
-        }
-        catch (err) {
-            return false
+    function assertRows(data) {
+        let msg = chkRows(data)
+        if (msg !== null) {
+            throw ownErr(msg)
         }
     }
 
 
     /**
-     * 於複製前之輸入上逐筆判定是否為一般物件(bRow)與是否帶_id(bRid，自有、不可列舉或繼承皆算)，供procDoc拒收
-     * 註: 須於複製前判定，因深拷貝只取可列舉者：不可列舉之_id與toBSON、標籤為[object Arguments]者，於複本上皆看不出；複本另由procDoc再判定一次(檢查之值即使用之值)
-     * 註: _id只查有無、不讀值；查_id時拋錯者視為未帶，由其後之複製(不可讀)或複本上之判定處置，且只影響該筆
+     * 於複製前之輸入上逐筆判定是否帶可呼叫之toBSON(bCv)與是否帶_id(bRid，自有、不可列舉或繼承皆算)，供procDoc拒收
+     * 註: 須於複製前判定，因深拷貝只取可列舉者：不可列舉之_id與toBSON，與帶自訂標籤之列(複製為一般物件)之原型上者，於複本上看不出；複本另由procDoc再判定一次(檢查之值即使用之值)
+     * 註: toBSON只取資料屬性之值，不執行存取器(R-OWNDATA-01)；_id只查有無、不讀值；查詢時拋錯者視為未帶，由其後之複製(不可讀)或複本上之判定處置，且只影響該筆
      * 註: 逐一讀取元素時拋錯者(輸入為不可讀)回傳空陣列，由其後之複製依不可讀處置
      *
      * @ignore
      * @param {Object|Array} data 輸入尚未複製之數據物件或陣列
-     * @returns {Array} 回傳各筆之{ bRow, bRid }陣列
+     * @returns {Array} 回傳各筆之{ bCv, bRid }陣列
      */
     function getPres(data) {
-        let hasRid = (v) => {
+        let ask = (fun) => {
             try {
-                return '_id' in v
+                return fun()
             }
             catch (err) {
                 return false
             }
         }
         try {
-            return map(isarr(data) ? data : [data], function(v) {
-                let bRow = isRow(v)
-                return { bRow, bRid: bRow &amp;&amp; hasRid(v) }
+            return map(Array.isArray(data) ? data : [data], function(v) {
+                return {
+                    bCv: ask(() => typeof peek(v, 'toBSON') === 'function'),
+                    bRid: ask(() => '_id' in v),
+                }
             })
         }
         catch (err) {
@@ -779,38 +797,30 @@ function WOrmMongodb(opt = {}) {
 
 
     /**
-     * 補齊主鍵並檢核單筆寫入數據，依序為是否為一般物件(R-ROWOBJ-01)、補齊主鍵(procPk)、內容(chkDoc)
-     * 註: 帶_id之列於檢核途中讀取繼承之存取器而拋錯者(_id本身即為此類，或其他欄位)，一律視為帶_id而拒收，不外拋存取器之文字；未帶_id者照拋，由呼叫處之catch遮除憑證
+     * 補齊主鍵並檢核單筆寫入數據，依序為是否帶可呼叫之toBSON(R-ROWOBJ-01)、補齊主鍵(procPk)、內容(chkDoc)
+     * 註: 帶可呼叫之toBSON者(自有或繼承)，驅動存其回傳值，非本套件所檢核與補上id、_id之自有欄位，寫入之內容即未經檢核，失敗時亦無法以_id刪除本批已寫入者；沒有toBSON之類別實例照收
      *
      * @ignore
-     * @param {*} v 輸入已複製之單筆數據，補上主鍵時就地改寫
+     * @param {Object} v 輸入已複製之單筆數據，須已確認為一列(assertRows)，補上主鍵時就地改寫
      * @param {Number} k 輸入數據於陣列內之索引
-     * @param {Object} [pre={}] 輸入該筆於複製前之判定結果{ bRow, bRid }，由getPres產生
+     * @param {Object} [pre={}] 輸入該筆於複製前之判定結果{ bCv, bRid }，由getPres產生，元素只於首次讀取時拋錯者沒有此結果
      * @returns {String|null} 回傳null(合格)或錯誤訊息字串
      */
     function procDoc(v, k, pre = {}) {
 
-        //check, 複製前與複本皆須為一般物件
-        if (pre.bRow === false || !isRow(v)) {
+        //check, 複製前與複本皆不得帶可呼叫之toBSON
+        if (pre.bCv || typeof v.toBSON === 'function') {
             return `invalid data: not an object at [data[${k}]]`
         }
 
-        try {
-            procPk(v, k)
-            return chkDoc(v, k, pre.bRid)
-        }
-        catch (err) {
-            if (!ours.has(err) &amp;&amp; (pre.bRid === true || '_id' in v)) {
-                return getMsgRid(k)
-            }
-            throw err
-        }
+        procPk(v, k)
+        return chkDoc(v, k, pre.bRid)
     }
 
 
     /**
      * 補齊並檢核整批寫入數據，任一筆不合格即往外拋，以索引最小之不合格筆為準
-     * 註: 須於建立MongoClient與任何寫入之前一次完成，令整批性錯誤時同批之有效筆數亦不會被寫入
+     * 註: 須於建立MongoClient與任何寫入之前一次完成，令整批性錯誤時同批之有效筆數亦不會被寫入；各元素須先皆為一列(assertRows)
      *
      * @ignore
      * @param {Array} data 輸入已複製之數據陣列，補上主鍵時就地改寫
@@ -818,6 +828,7 @@ function WOrmMongodb(opt = {}) {
      * @returns {undefined} 無回傳
      */
     function procDocs(data, pres) {
+        assertRows(data)
         each(data, function(v, k) {
             let msg = procDoc(v, k, pres[k])
             if (msg !== null) {
@@ -831,7 +842,7 @@ function WOrmMongodb(opt = {}) {
      * 於送出前為各筆補上_id(資料庫內部欄位，呼叫端不得給予，R-KEYNAME-01)，供insert與insertBulk共用
      * 註: 不得交由驅動補上：連線字串帶forceServerObjectId=true時驅動不補而由伺服器產生，本套件即無從得知本批之_id，失敗後不能刪除已寫入者(R-ATOMIC-01)；
      * 驅動於送出前即失敗者(如單筆過大)亦可能只補了一部分
-     * 註: 先於去除同批重複者，令重複或已存在而未送出者於事件內之數據亦與其他筆同形
+     * 註: 寫入(含補償刪除)結束後須以delRids移除，令事件內之數據不含內部欄位
      * 註: 以defineProperty定義而不以賦值，理由同setPk：原型上有setter或原型為Proxy者，賦值可能不報錯而未寫入
      *
      * @ignore
@@ -841,6 +852,14 @@ function WOrmMongodb(opt = {}) {
     function setRids(data) {
         each(data, function(v) {
             Object.defineProperty(v, '_id', { value: new mongodb.ObjectId(), writable: true, enumerable: true, configurable: true })
+        })
+    }
+
+
+    //delRids, 移除setRids所加之_id: 事件之data不含資料庫內部欄位, 可原樣交給save、insert(R-EVRES-01); 成功與失敗皆須執行, 且須於補償刪除之後
+    function delRids(data) {
+        each(data, function(v) {
+            delete v._id
         })
     }
 
@@ -1057,6 +1076,7 @@ function WOrmMongodb(opt = {}) {
      * 使用GridFS，寫入單一檔案
      * 註: 每次只交給驅動一塊(大小同chunkSizeBytes)，令同時送出之chunk至多一個：一次交付整個檔案時驅動會同時送出全部chunk，
      * 其一失敗而拋錯時其餘仍在寫入，隨後之清除即可能漏掉較晚寫入者
+     * 註: buf為u8a同一塊記憶體之檢視，不另複製整份(R-GFSBYTES-01)，故完成前不得改動其內容
      *
      * @ignore
      * @param {Object} bucket 輸入GridFSBucket物件
@@ -1077,7 +1097,7 @@ function WOrmMongodb(opt = {}) {
         //stream
         let sm = new stream.Readable()
         sm._read = () => {}
-        let buf = Buffer.from(u8a)
+        let buf = Buffer.from(u8a.buffer, u8a.byteOffset, u8a.byteLength)
         for (let i = 0; i &lt; buf.length; i += chunkSizeBytes) {
             sm.push(buf.subarray(i, i + chunkSizeBytes))
         }
@@ -1430,7 +1450,9 @@ function WOrmMongodb(opt = {}) {
      * 註: 全有全無(R-ATOMIC-01)：可略過者只有主鍵已存在者，其餘任何失敗(其他唯一欄位衝突、驗證失敗、斷線、逾時等)皆整批reject且本批不寫入任何一筆，錯誤為第1筆真正失敗者之訊息與code，writeErrors內各筆之err.index為輸入陣列之位置；
      * 2筆以上於replica set或分片叢集以交易達成，於standalone以補償動作(刪除本批已寫入者)達成；補償亦失敗者reject之訊息為can not undo partial insert, some data may remain，
      * 原錯誤置於cause，其訊息可能含資料值，不得原樣回給遠端；此錯誤沒有code，逾時與否看cause.code。斷線或逾時者之限制詳見README
-     * 註: 各筆須為一般物件(R-ROWOBJ-01)，標籤不是[object Object]或帶可呼叫之toBSON(自有或繼承)者，於連線與寫入之前整批reject，訊息為invalid data: not an object at [data[k]]
+     * 註: 陣列內有不是物件之元素(null、數字、字串、陣列、函數、Date、Map等)者，於連線與寫入之前整批reject，訊息為invalid data[k]: must be an object(R-ROWSHAPE-01)；
+     * 該筆帶可呼叫之toBSON(自有或繼承)者亦整批reject，訊息為invalid data: not an object at [data[k]](R-ROWOBJ-01)
+     * 註: 只存自有可列舉之欄位，原型上之存取器不執行(R-OWNDATA-01)；無效之Date(含巢狀物件與陣列元素內者)存為null(R-BADDATE-01)
      * 註: 資料頂層之鍵為_id(含繼承、不可列舉者)、含點號、以$開頭者(R-KEYNAME-01)，於連線與寫入之前整批reject，
      * 訊息為invalid data: key is reserved at [data[k]._id]、invalid data: key contains "." at [data[k].&lt;invalid key>]或invalid data: key starts with "$" at [data[k].&lt;invalid key>]；巢狀物件內之鍵不限
      * 註: 陣列之每個元素各為一列：同一物件於一批內出現多次而未帶id者各自補主鍵(R-ROWUNIT-01)；[{}]為一列沒有主鍵之資料，autoGenPk為true補主鍵後寫入，為false整批reject(R-EMPTYROW-01)
@@ -1480,7 +1502,7 @@ function WOrmMongodb(opt = {}) {
         if (!hasRows(data)) {
 
             //check, 判斷函數回false之分支內才探針: 不可讀者(已撤銷之Proxy、Symbol.toStringTag或陷阱拋錯等)整批reject, 可讀而型別不符者視為無數據(既有)
-            if (isUnreadable(data)) {
+            if (isUnreadableData(data)) {
                 return rejectUnreadable('insert', 'data')
             }
 
@@ -1496,7 +1518,7 @@ function WOrmMongodb(opt = {}) {
 
         //cloneDeep, 複製階段失敗(資料內之巢狀不可讀值等)者與頂層不可讀同一通道: 固定詞彙reject, error事件恰一次(數據參數null), 不連線
         let pres = getPres(data)
-        data = cloneData(data)
+        data = cloneData(data, true)
         if (data === null) {
             return rejectUnreadable('insert', 'data')
         }
@@ -1507,11 +1529,6 @@ function WOrmMongodb(opt = {}) {
         //res
         let res = null
         try {
-
-            //check
-            if (!isarr(data)) {
-                data = [data]
-            }
 
             //check id與data, 須先於建立client與任何寫入且於已複製之數據上一次完成, 令整批性錯誤時同批之有效筆數亦不會被寫入
             procDocs(data, pres)
@@ -1549,11 +1566,16 @@ function WOrmMongodb(opt = {}) {
 
             //r, 2筆以上且有交易可用者一律採用交易
             let r = null
-            if (size(rows) > 1 &amp;&amp; await canUseTx(client)) {
-                r = await _insertByTx(client, collection, rows, ks)
+            try {
+                if (size(rows) > 1 &amp;&amp; await canUseTx(client)) {
+                    r = await _insertByTx(client, collection, rows, ks)
+                }
+                else {
+                    r = await _insertByUndo(collection, rows, ks)
+                }
             }
-            else {
-                r = await _insertByUndo(collection, rows, ks)
+            finally {
+                delRids(data)
             }
 
             //res
@@ -1710,7 +1732,8 @@ function WOrmMongodb(opt = {}) {
      * 資料內部之巢狀不可讀值(深拷貝處拋錯者)走同一通道(同insert)
      * 註: 全有全無之達成方式依部署而異——具replica set或分片叢集者以交易包覆，
      * standalone無交易可用而以補償動作達成，補償亦失敗者reject之訊息為can not undo partial insert, some data may remain，原錯誤置於cause(其訊息可能含資料值，不得原樣回給遠端)，此錯誤沒有code，逾時與否看cause.code，限制詳見README
-     * 註: 各筆不是一般物件，或資料頂層之鍵為_id、含點號、以$開頭者，整批reject且不連線(同insert)
+     * 註: 陣列內有不是物件之元素、該筆帶可呼叫之toBSON，或資料頂層之鍵為_id、含點號、以$開頭者，整批reject且不連線(同insert)
+     * 註: 只存自有可列舉之欄位，無效之Date存為null(同insert)
      *
      * @memberOf WOrmMongodb
      * @param {Object|Array} data 輸入數據物件或陣列
@@ -1723,7 +1746,7 @@ function WOrmMongodb(opt = {}) {
         if (!hasRows(data)) {
 
             //check, 判斷函數回false之分支內才探針(同insert)
-            if (isUnreadable(data)) {
+            if (isUnreadableData(data)) {
                 return rejectUnreadable('insertBulk', 'data')
             }
 
@@ -1736,7 +1759,7 @@ function WOrmMongodb(opt = {}) {
 
         //cloneDeep, 複製階段失敗者與頂層不可讀同一通道(同insert)
         let pres = getPres(data)
-        data = cloneData(data)
+        data = cloneData(data, true)
         if (data === null) {
             return rejectUnreadable('insertBulk', 'data')
         }
@@ -1747,11 +1770,6 @@ function WOrmMongodb(opt = {}) {
         //res
         let res = null
         try {
-
-            //check
-            if (!isarr(data)) {
-                data = [data]
-            }
 
             //check id與data, 須先於建立client與任何寫入且於已複製之數據上一次完成
             procDocs(data, pres)
@@ -1776,12 +1794,16 @@ function WOrmMongodb(opt = {}) {
             setRids(data)
 
             //check, 有交易可用者一律優先採用交易, 其回滾即為全有全無之保證
-            let bTx = await canUseTx(client)
-            if (bTx) {
-                await _insertBulkByTx(client, collection, data)
+            try {
+                if (await canUseTx(client)) {
+                    await _insertBulkByTx(client, collection, data)
+                }
+                else {
+                    await _insertBulkByCompensate(collection, data)
+                }
             }
-            else {
-                await _insertBulkByCompensate(collection, data)
+            finally {
+                delRids(data)
             }
 
             //res, 執行至此表全數插入成功, 故nInserted恆等於n
@@ -1974,7 +1996,9 @@ function WOrmMongodb(opt = {}) {
      * 不得以繼承值為查詢條件覆寫或新增同值之列
      * 註: 主鍵id含孤立代理字元或NUL，或資料之字串值、鍵名(含巢狀)含孤立代理字元者，該筆以ok為0並附err(invalid id: …或invalid data: …，不回顯值)回報，
      * 不送往伺服器，每筆一次error事件，同批其他筆照常；同批皆不合格時不連線
-     * 註: 該筆不是一般物件，或資料頂層之鍵為_id(含繼承、不可列舉者)、含點號、以$開頭者亦以該筆ok為0回報(訊息同insert)；更新巢狀欄位須給整個物件，不得以點號鍵指定路徑
+     * 註: 陣列內有不是物件之元素(null、數字、字串、陣列、函數、Date、Map等)者整批reject且不寫入任何一筆，訊息為invalid data[k]: must be an object(R-ROWSHAPE-01)
+     * 註: 只存自有可列舉之欄位，無效之Date存為null(同insert)
+     * 註: 該筆帶可呼叫之toBSON，或資料頂層之鍵為_id(含繼承、不可列舉者)、含點號、以$開頭者亦以該筆ok為0回報(訊息同insert)；更新巢狀欄位須給整個物件，不得以點號鍵指定路徑
      * 註: 逾時者該筆ok為0而寫入與否不明，伺服器可能仍會完成；以同一輸入重試結果相同
      * 註: data(資料容器)、option與option.autoInsert為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value、invalid option: must be a readable value、invalid option.autoInsert: must be a readable value)，
      * error事件於reject前恰發一次(數據參數為null)；可讀而型別不符之data視為無數據(回傳空陣列)，可讀而非布林值之option.autoInsert忽略並用預設true；
@@ -1994,7 +2018,7 @@ function WOrmMongodb(opt = {}) {
         let bRows = hasRows(data)
 
         //check, 判斷函數回false之分支內才探針(同insert)
-        if (!bRows &amp;&amp; isUnreadable(data)) {
+        if (!bRows &amp;&amp; isUnreadableData(data)) {
             return rejectUnreadable('save', 'data')
         }
 
@@ -2002,7 +2026,7 @@ function WOrmMongodb(opt = {}) {
         let pres = []
         if (bRows) {
             pres = getPres(data)
-            data = cloneData(data)
+            data = cloneData(data, true)
             if (data === null) {
                 return rejectUnreadable('save', 'data')
             }
@@ -2039,13 +2063,9 @@ function WOrmMongodb(opt = {}) {
         let res = null
         try {
 
-            //check
-            if (!isarr(data)) {
-                data = [data]
-            }
-
             //check id與data, 須先於建立client與任何寫入且於已複製之數據上一次完成;
-            //未帶id(autoGenPk為false)屬整批性錯誤而往外拋, 不是一般物件、給了而不合格(含非字串)之主鍵或資料不合格者僅該筆失敗(msgBads[k]), 同批其他筆照常
+            //有不是物件之元素與未帶id(autoGenPk為false)屬整批性錯誤而往外拋, 給了而不合格(含非字串)之主鍵或資料不合格者僅該筆失敗(msgBads[k]), 同批其他筆照常
+            assertRows(data)
             let msgBads = {}
             each(data, function(v, k) {
                 let msg = procDoc(v, k, pres[k])
@@ -2131,7 +2151,7 @@ function WOrmMongodb(opt = {}) {
         if (!hasRows(data)) {
 
             //check, 判斷函數回false之分支內才探針(同insert)
-            if (isUnreadable(data)) {
+            if (isUnreadableData(data)) {
                 return rejectUnreadable('del', 'data')
             }
 
@@ -2151,15 +2171,11 @@ function WOrmMongodb(opt = {}) {
         let res = null
         try {
 
-            //check
-            if (!isarr(data)) {
-                data = [data]
-            }
-
             //ids與msgBads, del不補值, 於已複製之數據上僅取一次id並檢核, 須先於建立client與任何刪除, 其後一律使用此處之id(檢查之值即使用之值);
-            //未帶有效id者視為本筆無法處理; 主鍵只認自有可列舉之屬性(R-PKOWN-01): 繼承者視為未給(getDelPk回undefined), 不得以原型上之值刪除庫內同值之列
+            //未帶有效id者視為本筆無法處理; 主鍵只認自有可列舉之屬性(R-PKOWN-01): 繼承者視為未給(getDelPk回undefined), 不得以原型上之值刪除庫內同值之列;
+            //不是物件之元素亦為未給, 其上另掛之id不採用(R-ROWSHAPE-01)
             let ids = map(data, function(v) {
-                return getDelPk(v)
+                return isRow(v) ? getDelPk(v) : undefined
             })
             let msgBads = {}
             each(ids, function(id, k) {
@@ -2384,7 +2400,7 @@ function WOrmMongodb(opt = {}) {
      * 註: 主鍵id含孤立代理字元或NUL者於連線與寫入之前整批reject且同批皆不寫入(訊息invalid id: 原因 at [data[k].id]，不回顯值)；
      * 本函數僅寫入id(檔名)與u8a(位元組)，其餘欄位不寫入故不檢核
      * 註: data(資料容器)為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value，error事件恰一次)，可讀而型別不符者視為無數據；
-     * u8a不可讀者(值為已撤銷之Proxy等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
+     * u8a不可讀者(值為已撤銷之Proxy、緩衝區已分離之Uint8Array等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
      * 本函數不深拷貝，複製處為陣列元素之讀取與展開(展開會執行元素自有可列舉之存取器，含id、u8a以外之欄位；其餘只讀id與u8a之值，其餘欄位之值不讀取不檢核)：元素或id、u8a欄於此拋錯者(已撤銷之Proxy元素、ownKeys陷阱拋錯之元素、拋錯之存取器等)，
      * 以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，皆整批reject固定詞彙invalid data: must be a readable value(error事件恰一次，數據參數null，不連線、不寫入，先於逐筆檢核)；
      * 不可讀拒絕之error事件數據參數一律為null，其後之拒絕(invalid id、invalid data[k].u8a)之數據參數不變
@@ -2400,7 +2416,7 @@ function WOrmMongodb(opt = {}) {
         if (!hasRows(data)) {
 
             //check, 判斷函數回false之分支內才探針(同insert)
-            if (isUnreadable(data)) {
+            if (isUnreadableData(data)) {
                 return rejectUnreadable('insertGfs', 'data')
             }
 
@@ -2419,7 +2435,7 @@ function WOrmMongodb(opt = {}) {
         try {
 
             //check
-            if (!isarr(data)) {
+            if (!Array.isArray(data)) {
                 data = [data]
             }
 
@@ -2438,7 +2454,7 @@ function WOrmMongodb(opt = {}) {
             }
 
             //check, id與u8a之值為不可讀者(已撤銷之Proxy、Symbol.toStringTag拋錯之物件等)亦與頂層不可讀同一通道, 且先於逐筆檢核;
-            //探針置於判斷失敗之分支內才執行(有效輸入不多讀): id僅探針給了而非字串者(未帶id者由procPk處理), u8a僅探針非Uint8Array者;
+            //探針置於判斷失敗之分支內才執行(有效輸入不多讀): id僅探針給了而非字串者(未帶id者由procPk處理), u8a僅探針非Uint8Array者; Uint8Array而緩衝區已分離者亦為不可讀, 不得存成空檔;
             //isu8arr之判定結果記於u8aOks, 其後逐筆檢核沿用(不重判; wsemi 1.9.79起isu8arr以內部槽判定, 不讀u8a之Symbol.toStringTag)
             let u8aOks = []
             each(rows, function(v, k) {
@@ -2447,7 +2463,7 @@ function WOrmMongodb(opt = {}) {
                     throw mkReadErr('data')
                 }
                 u8aOks[k] = isu8arr(v.u8a)
-                if (!u8aOks[k] &amp;&amp; chkReadable(v.u8a) !== '') {
+                if (u8aOks[k] ? isDetached(v.u8a) : chkReadable(v.u8a) !== '') {
                     throw mkReadErr(`data[${k}].u8a`)
                 }
             })
@@ -2593,13 +2609,13 @@ function WOrmMongodb(opt = {}) {
                 bucketName: cl
             })
 
-            //buf
-            let buf = Buffer.from('')
+            //chunks, 收集各塊, 結束時才合併一次, 令複製量與檔案大小成正比(R-GFSBYTES-01)
+            let chunks = []
 
             //stream
             let sm = bucket.openDownloadStreamByName(id)
-            sm.on('data', function (chunk) {
-                buf = Buffer.concat([buf, chunk])
+            sm.on('data', function (c) {
+                chunks.push(c)
             })
             sm.on('error', function (err) {
 
@@ -2610,10 +2626,12 @@ function WOrmMongodb(opt = {}) {
             sm.on('end', function () {
 
                 //u8a
-                let u8a = new Uint8Array(buf)
-
-                //clean memory
-                buf = null
+                let u8a = new Uint8Array(sumBy(chunks, 'length'))
+                let i = 0
+                each(chunks, function(c) {
+                    u8a.set(c, i)
+                    i += c.length
+                })
 
                 //resolve
                 pm.resolve(u8a)
@@ -2711,7 +2729,7 @@ function WOrmMongodb(opt = {}) {
      * 註: n為id命中筆數；未帶有效id(非字串、空字串、含NUL或孤立代理字元)者視為本筆無法處理，尚未查找即以ok為0、n為0並附err(invalid id: ...，不回顯值)回報，不影響同批其他筆；
      * 判斷本筆是否真的被刪除一律以nDeleted為準；[{}]為一筆未帶id之資料，亦依此回報(R-EMPTYROW-01)；他方已先刪除同一檔案者為未命中(n與nDeleted為0、ok為1)，與del一致
      * 註: 主鍵只認自有可列舉之資料屬性(R-PKOWN-01)：id為繼承(原型鏈上，不論繼承值之型別)或自有不可列舉者視為未給主鍵(該筆ok為0，invalid id: not a string at [data[k].id])，
-     * 不得以原型上之值刪除庫內同值之檔案；本函數不複製data，先以既有路徑取值，值為有效字串者才查描述子(propertyIsEnumerable，不呼叫存取器)
+     * 不得以原型上之值刪除庫內同值之檔案；判定時不執行原型上之存取器
      * 註: data(資料容器)為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value，error事件恰一次，不刪除任何數據)，可讀而型別不符者視為無數據(回傳空陣列)；
      * 本函數不深拷貝，複製處為陣列元素與其id之讀取(僅讀id，其餘欄位不讀取不檢核)：元素或id於此拋錯者(已撤銷之Proxy元素、拋錯之存取器等)，以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，
      * 皆整批reject固定詞彙invalid data: must be a readable value(error事件恰一次，數據參數null，不連線、不刪除任何數據，先於逐筆處置)，不再為該筆ok為0
@@ -2727,7 +2745,7 @@ function WOrmMongodb(opt = {}) {
         if (!hasRows(data)) {
 
             //check, 判斷函數回false之分支內才探針(同insert)
-            if (isUnreadable(data)) {
+            if (isUnreadableData(data)) {
                 return rejectUnreadable('delGfs', 'data')
             }
 
@@ -2747,7 +2765,7 @@ function WOrmMongodb(opt = {}) {
             //本函數只讀id, 故其餘欄位(含其不可讀者)不讀不檢核
             let ids = null
             try {
-                data = map(isarr(data) ? data : [data], function(v) {
+                data = map(Array.isArray(data) ? data : [data], function(v) {
                     return v
                 })
                 //主鍵只認自有可列舉之屬性(R-PKOWN-01): 本函數不複製data, 元素之id為繼承者或自有不可列舉者視為未給(getDelPk回undefined),
@@ -3019,7 +3037,7 @@ export default WOrmMongodb
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:21:28 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 09:27:06 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

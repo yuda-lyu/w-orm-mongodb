@@ -113,7 +113,7 @@ async function test() {
     //wo
     let wo = WOrm(opt)
 
-    //on change, 資料實際異動成功後發出
+    //on change, 操作整批成功後發出(含0筆異動, 實際筆數看res)
     wo.on('change', function(mode, data, res) {
         console.log('change', mode)
     })
@@ -248,6 +248,24 @@ test()
 
 ## 破壞性變更
 
+### 批次內不是物件之元素整批拒收、無效`Date`存為`null`、事件資料不含`_id`、每個訂閱函數皆被呼叫、原型上之存取器不執行(晚於1.2.92)
+
+函數之名稱、引數、回傳形狀與事件之名稱、引數皆不變。不保留舊行為，亦不提供相容選項：
+
+| 項目 | 原行為(Before) | 現行為(Now) | 呼叫端須做之事(What to do) |
+|---|---|---|---|
+| `insert`、`insertBulk`之陣列內有不是物件之元素(`null`、數字、字串、陣列、函數、`Date`、`Map`等) | 整批`reject`，訊息為`invalid data: not an object at [data[<k>]]` | 整批`reject`，訊息為`invalid data[<k>]: must be an object`，先於主鍵之檢核 | 以訊息文字判斷者改比對新訊息；或先濾除，如`rows.filter((v) => v)` |
+| `save`之陣列內有上述元素 | 該筆`ok: 0`，同批其他筆照常寫入 | 整批`reject`，不寫入任何一筆，訊息同上 | 先濾除，或改接`catch` |
+| `insert`、`insertBulk`、`save`之列帶自訂`Symbol.toStringTag` | 不在陣列內者視為無數據；在陣列內者拒收 | 有自有可列舉之欄位者為一列，存入該些欄位；`del`以其`id`刪除 | 不要存入者先行濾除 |
+| 資料內之無效`Date`(如`new Date('abc')`，含巢狀物件與陣列元素) | 存成`1970-01-01T00:00:00.000Z` | 存為`null` | 先前誤存為1970年者須自行查出更正。條件(find)內之無效`Date`仍`reject` |
+| `insert`、`insertBulk`之`change`、`error`事件之`data` | 各列含本套件加上之`_id` | 不含`_id`，可直接再交給`insert`、`save` | 不要自事件取用`_id` |
+| `Buffer`之記憶體已被轉移(`structuredClone`、`postMessage`之轉移清單) | 存為0個位元組 | 整批`reject`：`invalid data: must be a readable value`，同型別陣列 | 寫入後才轉移 |
+
+另有兩項現行行為，使用端須留意：
+
+- 同一事件之每個訂閱函數皆被呼叫；拋錯者與被`reject`之`async`訂閱函數各輸出一次診斷，不影響操作與其他訂閱函數。故不能以拋錯阻止其他訂閱函數，須於各函數內判斷。
+- 列之原型上之存取器不執行、不檢核，於事件之`data`內取值為`undefined`。需要該值者改為自有欄位，如`{ ...v, name: v.name }`。
+
 ### `opt`、`opt.url`、`opt.db`、`opt.cl`給了而無效者，建構時拋錯(晚於1.2.90，`w-orm-*`系列一致)
 
 不保留舊行為，亦不提供相容選項：
@@ -356,10 +374,10 @@ test()
 
 | 項目 | 原行為 | 現行為 |
 |---|---|---|
-| 複製處拋錯(`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`；含可讀而無法複製者，如原型為`null`之`Date`、過深之巢狀) | `reject`該物件所拋之原例外(文字由呼叫端之物件決定，可能含機敏字串)；`insert`、`insertBulk`、`save`、`del`不發`error`事件，`insertGfs`、`delGfs`發一次且數據參數為呼叫端原值 | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次、數據參數為`null`；不連線、不補值、不寫入、不刪除。複製處不分辨拋錯之原因，亦不轉出其例外文字 |
+| 複製處拋錯(`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`；含可讀而無法複製者，如原型為`null`之`Date`、過深之巢狀、記憶體已被轉移之位元組值) | `reject`該物件所拋之原例外(文字由呼叫端之物件決定，可能含機敏字串)；`insert`、`insertBulk`、`save`、`del`不發`error`事件，`insertGfs`、`delGfs`發一次且數據參數為呼叫端原值 | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次、數據參數為`null`；不連線、不補值、不寫入、不刪除。複製處不分辨拋錯之原因，亦不轉出其例外文字 |
 | `insertGfs`、`delGfs`之`id`為不可讀之值(已撤銷之`Proxy`、`Symbol.toStringTag`或`ownKeys`陷阱拋錯之物件等；非自有存取器) | `insertGfs`：`invalid id: not a string …`；`delGfs`：該筆`ok: 0`附`invalid id: not a string …`(與`insert`系之原例外不一致) | 同上列(整批`reject`、`invalid data: must be a readable value`)，與`insert`系一致；探針只置於「`id`給了而非字串」之分支內 |
 
-GFS系之處置：`insertGfs`、`delGfs`不深拷貝(`insertGfs`僅寫入`id`與`u8a`，`delGfs`僅讀`id`，其餘欄位不寫入、不讀取亦不檢核)，故只有實際讀取之處才算「複製處」：`insertGfs`之元素讀取、展開(拋錯之存取器、`ownKeys`陷阱拋錯之元素、已撤銷之`Proxy`元素)與`id`、`u8a`之值；`delGfs`之元素讀取與`id`；其餘欄位(如`delGfs`、`insertGfs`之非`id`／`u8a`欄為已撤銷之`Proxy`或巢狀值不可讀)不被讀取，維持成功。範圍只到複製處為止：複製**之後**讀取原型上之存取器、繼承之存取器、`Error`值之`message`等所拋者(如`Object.create({ get id() { throw … } })`於`insert`、`insertBulk`、`save`、`del`)屬外來錯誤之診斷出口，維持原例外(經`outErr`遮除連線憑證)，不在本變更範圍；此原例外文字由呼叫端之物件決定，請勿於其中放置機敏字串。
+GFS系之處置：`insertGfs`、`delGfs`不深拷貝(`insertGfs`僅寫入`id`與`u8a`，`delGfs`僅讀`id`，其餘欄位不寫入、不讀取亦不檢核)，故只有實際讀取之處才算「複製處」：`insertGfs`之元素讀取、展開(拋錯之存取器、`ownKeys`陷阱拋錯之元素、已撤銷之`Proxy`元素)與`id`、`u8a`之值；`delGfs`之元素讀取與`id`；其餘欄位(如`delGfs`、`insertGfs`之非`id`／`u8a`欄為已撤銷之`Proxy`或巢狀值不可讀)不被讀取，維持成功。範圍只到複製處為止：複製之後不執行原型上之存取器；讀取`Error`值之`message`等所拋者屬外來錯誤之診斷出口，維持原例外(經`outErr`遮除連線憑證)，不在本變更範圍；此原例外文字由呼叫端之物件決定，請勿於其中放置機敏字串。
 
 **入口階段拒絕之`error`事件**(上列不可讀拒絕，含頂層、選項、存取器、巢狀值、`insertGfs`之`u8a`值、`selectByPk`之`pk`)之數據參數一律為`null`(不把不可讀之值交給訂閱函數)；入口階段之後之整批拒絕(如`invalid id: not a string`、`autoGenPk`為`false`而缺`id`、`invalid data: string contains lone surrogate`、`insertGfs`之`u8a`可讀而非`Uint8Array`)與逐筆失敗之數據參數不變。
 
@@ -419,7 +437,7 @@ MongoDB的BSON會把孤立代理字元(UTF-16代理對被拆開後只剩一半�
 
 ### 診斷輸出與對外錯誤值之遮罩(`opt.logDetail`、`opt.funLog`，`w-orm-*`系列一致)
 
-本套件只於三種情形自行輸出，皆為不改變操作結果或無法由回傳值得知之錯誤：①`change`或`error`事件的訂閱函數拋錯；②操作已有結果而關閉連線失敗；③清除本批已寫入者失敗(`insert`、`insertBulk`、`insertGfs`)。所有輸出皆經**單一出口**：[wsemi](https://github.com/yuda-lyu/wsemi)之`getDiag`(遮罩、摘要、輸出規則皆由wsemi之共用模組`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`擁有，各函數之用法與已知限制見其說明；本套件只宣告秘密來源、代碼集合與具名樣式，不另寫遮罩)。服務的console常被收進日誌系統，訂閱函數與資料庫之錯誤訊息可能帶有主鍵(下游系統中可能是使用者識別或電子郵件)、資料值或連線字串，不應預設落入日誌，故**預設只輸出固定標籤與不含個資之摘要**。連線字串與帳密(`opt.url`整串、帳密段、密碼、URL編碼與解碼形式、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值，如`tlsCertificateKeyFilePassword`、`proxyPassword`、`proxyUsername`與`authMechanismProperties`內的`AWS_SESSION_TOKEN`)於**診斷輸出之任何管道**(預設、`logDetail`、`funLog`)一律以`***`取代。
+本套件只於三種情形自行輸出，皆為不改變操作結果或無法由回傳值得知之錯誤：①`change`或`error`事件的訂閱函數拋錯，或其回傳之promise被`reject`(每個各一次)；②操作已有結果而關閉連線失敗；③清除本批已寫入者失敗(`insert`、`insertBulk`、`insertGfs`)。所有輸出皆經**單一出口**：[wsemi](https://github.com/yuda-lyu/wsemi)之`getDiag`(遮罩、摘要、輸出規則皆由wsemi之共用模組`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`擁有，各函數之用法與已知限制見其說明；本套件只宣告秘密來源、代碼集合與具名樣式，不另寫遮罩)。服務的console常被收進日誌系統，訂閱函數與資料庫之錯誤訊息可能帶有主鍵(下游系統中可能是使用者識別或電子郵件)、資料值或連線字串，不應預設落入日誌，故**預設只輸出固定標籤與不含個資之摘要**。連線字串與帳密(`opt.url`整串、帳密段、密碼、URL編碼與解碼形式、查詢參數中名稱含`pass`/`pwd`/`secret`/`token`/`credential`/`user`者之值，如`tlsCertificateKeyFilePassword`、`proxyPassword`、`proxyUsername`與`authMechanismProperties`內的`AWS_SESSION_TOKEN`)於**診斷輸出之任何管道**(預設、`logDetail`、`funLog`)一律以`***`取代。
 
 | 選項 | 預設 | 說明 |
 |---|---|---|
@@ -634,11 +652,11 @@ let rsNew = data.filter((v, k) => rs[k].nInserted === 1)
 操作物件為`EventEmitter`，發出`change`與`error`兩種事件，供於單一處集中觀察資料異動與失敗，不必在每個呼叫點各自包裝。
 
 ```alias
-change  (mode, data, res)   資料實際異動成功後，整批一次
+change  (mode, data, res)   操作整批成功後，整批一次(含 0 筆異動，實際筆數看 res)
 error   (mode, data, err)   整批性錯誤於 reject 前；逐筆失敗於該筆定案後，每筆一次
 
 mode    函數名稱，如 'insert'、'save'、'del'、'delAll'、'select'、'selectByPk'、'insertGfs' 等
-data    輸入數據，無輸入數據者（如 delAll、select、selectByPk）為 null
+data    輸入數據(已補上套件產生之 id，不含內部欄位 _id)，無輸入數據者（如 delAll、select、selectByPk）為 null
 res     操作結果之複本，內容同 resolve 值；改寫它不影響回傳值
 err     錯誤訊息字串(訊息為空者為'unknown error')
 ```
@@ -659,7 +677,7 @@ wo.on('error', function(mode, data, err) {
 
 **操作行為不因監聽者之有無而改變。** 同一份程式碼、同一組輸入，於有註冊監聽與未註冊監聽兩種情況下，回傳值與 resolve／reject 之選擇完全相同。本套件之`EventEmitter`採`eventemitter3`（`wsemi`之`evem()`），其於`'error'`無監聽者時僅回傳`false`而不拋出；Node 內建之`events.EventEmitter`具「`'error'`無監聽者時將錯誤拋出」之語義，故不採用。
 
-訂閱函數自身拋錯亦不影響本次操作之結果——每一處`emit`皆以 try/catch 包覆；該錯誤預設只輸出標籤與摘要，不輸出其訊息(見上方「診斷輸出」，`opt.logDetail`、`opt.funLog`)。
+**每個訂閱函數皆會被呼叫，其失敗不影響操作之結果。** 訂閱函數拋錯，或`async`訂閱函數被`reject`者，不影響其他訂閱函數，亦不成為未處理之拒絕；各輸出一次診斷，預設只有標籤與摘要，不輸出其訊息(見上方「診斷輸出」，`opt.logDetail`、`opt.funLog`)。操作不等待`async`之訂閱函數。
 
 **正常結果不發出`error`。** `insert`全數已存在、`save`合併後內容相同而未寫入、`del`主鍵未命中、`delAll`條件無命中、`selectByPk`查無數據，皆為正常結果而非錯誤。
 
@@ -705,12 +723,20 @@ await woOff.insert({ name: 'peter' })                 // => reject: invalid data
 
 ## 資料之列
 
-`insert`、`insertBulk`、`save`之各筆須為**一般物件**：`Object.prototype.toString`之標籤為`[object Object]`，且沒有可呼叫之`toBSON`(自有或繼承)。不合者於連線與寫入之前拒收，訊息為`invalid data: not an object at [data[<k>]]`；`insert`、`insertBulk`整批`reject`，`save`該筆`ok: 0`附`err`，同批其他筆照常。
+`insert`、`insertBulk`、`save`之各筆須為**物件**，不合者於連線與寫入之前拒收：
 
-- 拒收者包括`null`、數字、字串、陣列、函數、`Date`、`Map`、帶`Symbol.toStringTag`之類別實例等。`Map`存入的是其項目，帶`toBSON`者存入的是其回傳值，皆不是本套件所檢核之欄位。
-- 沒有`toBSON`之類別實例照常接受，只存其自有可列舉之欄位。
+| 該筆 | 處置 |
+|---|---|
+| 不是物件：`null`、數字、字串、陣列、函數、`Date`、`Map`等 | 三個函數皆整批`reject`，訊息為`invalid data[<k>]: must be an object`，先於主鍵之檢核，與`autoGenPk`無關；`error`事件一次 |
+| 帶可呼叫之`toBSON`(自有或繼承)，其存入者為`toBSON`之回傳值而不是本套件所檢核之欄位 | `insert`、`insertBulk`整批`reject`，`save`該筆`ok: 0`附`err`而同批其他筆照常，訊息為`invalid data: not an object at [data[<k>]]` |
+
+- `del`對不是物件之元素為該筆`ok: 0`附`err`；`delGfs`只看元素自有之`id`，沒有者亦同。
+- 是否為陣列只看`Array.isArray`。沒有`toBSON`之類別實例，與帶自訂`Symbol.toStringTag`而有自有可列舉欄位之物件，皆為一列。
+- **只存自有可列舉之欄位**：原型上之存取器不執行亦不寫入，檢核通過之值即寫入之值。
 - 只管各筆本身，欄位之值不受限。
-- `data`本身既不是陣列、標籤也不是`[object Object]`者(如直接傳入一個`Map`)視為無數據，不在此列；陣列只有1筆而該筆為`null`、`undefined`、空字串、`NaN`或空陣列者亦同，回無數據之結果而不拒收。
+- **無效之`Date`存為`null`**(如`new Date('abc')`)，巢狀物件與陣列元素內者同；讀回即為`null`。條件(find)內之無效`Date`則`reject`。
+- 函數返回後即可改動所傳入之資料、條件、主鍵與選項，不影響該次操作；惟`insertGfs`之`u8a`不另行複製，須待其完成。
+- `data`本身既不是陣列也不是物件者(如直接傳入一個`Map`)視為無數據，不在此列；陣列只有1筆而該筆為`null`、`undefined`、空字串、`NaN`或空陣列者亦同，回無數據之結果而不拒收。
 - 陣列之每個元素各為一列。同一物件於一批內出現多次而未帶`id`者，各自補`id`而為多列；其中一列同時為另一列之欄值者，該欄值不受影響。
 - `[{}]`為一列沒有主鍵之資料，與較長陣列內之`{}`同樣處置：`autoGenPk`為`true`時補`id`後寫入，為`false`時整批`reject`；`insertGfs`因沒有`u8a`而`reject`，`del`、`delGfs`該筆`ok: 0`。不在陣列內之`{}`為無數據。
 - 欄值為`undefined`者視為未給，不存入該鍵，讀回之列沒有該鍵；巢狀物件與`Map`內者同，陣列內之`undefined`存為`null`以保留位置。`save`既有之列則保留庫內之值(見〈Return values〉)。
@@ -721,7 +747,7 @@ await woOff.insert({ name: 'peter' })                 // => reject: invalid data
 
 | 頂層之鍵 | 訊息 | 理由 |
 |---|---|---|
-| `_id`，含繼承自原型者與不可列舉者 | `invalid data: key is reserved at [data[<k>]._id]` | `_id`為MongoDB內部欄位，`select`不回傳它，寫入與讀回即不一致；且補償動作以`_id`刪除本批已寫入者，由呼叫端給予時會刪到既有之列 |
+| `_id`，含繼承自原型者與不可列舉者(事件之`data`不含`_id`，可直接交給`insert`、`save`) | `invalid data: key is reserved at [data[<k>]._id]` | `_id`為MongoDB內部欄位，`select`不回傳它，寫入與讀回即不一致；且補償動作以`_id`刪除本批已寫入者，由呼叫端給予時會刪到既有之列 |
 | 含`.` | `invalid data: key contains "." at [data[<k>].<invalid key>]` | `save`會把它當成巢狀路徑而改寫他欄，`insert`則存成同名之欄，兩者結果不同；且含`.`之欄無法以條件(find)查詢 |
 | 以`$`開頭 | `invalid data: key starts with "$" at [data[<k>].<invalid key>]` | 同上 |
 
@@ -813,7 +839,7 @@ wo.insert(rows)
     })
 ```
 
-另有驅動之`connectTimeoutMS`(預設`30000`，只能由連線字串設定)限制**每次建立新連線**之時間，上列兩個選項不影響它。逾時之連線不再使用，驅動之自動重試、補償之刪除與關閉連線各須另建新連線；整機不回應時，一次操作可能因此多等兩次以上。
+另有驅動之`connectTimeoutMS`(預設`30000`，只能由連線字串設定)限制**每次建立新連線**之時間，上列兩個選項不影響它。伺服器收下連線而不回應握手時，操作`reject`之當下該連線可能仍在，由驅動於`connectTimeoutMS`內關閉；其餘失敗於`reject`時皆已關閉連線。逾時之連線不再使用，驅動之自動重試、補償之刪除與關閉連線各須另建新連線；整機不回應時，一次操作可能因此多等兩次以上。
 
 - `connectTimeoutMs`不宜低於`1000`：斷線後驅動至少隔500毫秒才重新探測伺服器，時限過短則補償之刪除等不到可用伺服器而失敗，留下本批已寫入者。
 - 有效值為`1`至`2147483647`之整數，數字或整數字串皆可；其他值(`0`、負數、小數、`null`等)視為未給。讀取即拋錯者建構時同步`throw`：`invalid opt.connectTimeoutMs: must be a readable value`。兩者於建構時取值，其後改動`opt`無效。
@@ -986,7 +1012,7 @@ async function test() {
     //wo
     let wo = WOrm(opt)
 
-    //on change, 資料實際異動成功後發出
+    //on change, 操作整批成功後發出(含0筆異動, 實際筆數看res)
     wo.on('change', function(mode, data, res) {
         console.log('change', mode)
     })

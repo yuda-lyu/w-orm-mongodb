@@ -649,7 +649,7 @@ describe('pk own', function() {
             })
         }
 
-        it('insert: a null row after a valid row is refused as not an object (R-ROWOBJ-01), nothing written', async function() {
+        it('insert: a null row after a valid row is refused as not an object (R-ROWSHAPE-01), nothing written', async function() {
             let cl = genCl()
             let wo = WOrm(genOpt(cl))
             let rej = null
@@ -659,12 +659,12 @@ describe('pk own', function() {
             catch (err) {
                 rej = err
             }
-            assert.strictEqual(rej === null ? 'resolved' : msgOf(rej), 'invalid data: not an object at [data[1]]')
+            assert.strictEqual(rej === null ? 'resolved' : msgOf(rej), 'invalid data[1]: must be an object')
             assert.deepStrictEqual(await snapDocs(cl), [])
             await dropCl(cl)
         })
 
-        it('insert: a number row is refused as not an object (R-ROWOBJ-01)', async function() {
+        it('insert: a number row is refused as not an object (R-ROWSHAPE-01)', async function() {
             let cl = genCl()
             let wo = WOrm(genOpt(cl))
             let rej = null
@@ -674,7 +674,7 @@ describe('pk own', function() {
             catch (err) {
                 rej = err
             }
-            assert.strictEqual(rej === null ? 'resolved' : msgOf(rej), 'invalid data: not an object at [data[0]]')
+            assert.strictEqual(rej === null ? 'resolved' : msgOf(rej), 'invalid data[0]: must be an object')
             await dropCl(cl)
         })
 

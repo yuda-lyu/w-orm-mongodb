@@ -82,7 +82,8 @@ let getFreePort = () => {
 }
 
 
-//golden, 回傳契約之固定預期值: 以修改前之程式(git HEAD)執行tools/diagScenario.mjs之情境所得(不含R-DIAG-01新功能), 重現法見tools/diagGoldenGen.mjs
+//golden, 回傳契約之固定預期值: 以修改前之程式(git HEAD)執行tools/diagScenario.mjs之情境所得(不含R-DIAG-01新功能), 重現法見tools/diagGoldenGen.mjs;
+//2026-12-29起insert與insertBulk之事件數據不含_id(R-EVRES-01), 固定預期值內該欄已移除, 其餘未改
 let golden = JSON.parse(fs.readFileSync('./test/tools/diagGolden.json', 'utf8'))
 
 

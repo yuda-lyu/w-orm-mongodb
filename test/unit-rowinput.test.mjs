@@ -187,13 +187,12 @@ describe('unit-rowinput', function() {
             assert.deepEqual(f.rows(N), [{ id: 'b' }])
         })
 
-        it('control: rows that cannot be a row keep their messages when copied one by one', async function() {
+        it('elements that cannot be a row: one message, the error event shows the elements that were given', async function() {
             let { f, w } = await mk()
             for (let [v, nm] of [[() => 1, 'function'], [new Error('e'), 'Error'], [new Map(), 'Map'], [[1], 'array'], [null, 'null'], [undefined, 'undefined']]) {
-                for (let op of ['insert', 'insertBulk']) {
-                    assert.equal((await rej(w[op]([{ id: 'ok' }, v]))).message, 'invalid data: not an object at [data[1]]', `${op} ${nm}`)
+                for (let op of ['insert', 'insertBulk', 'save']) {
+                    assert.equal((await rej(w[op]([{ id: 'ok' }, v]))).message, 'invalid data[1]: must be an object', `${op} ${nm}`)
                 }
-                assert.equal((await w.save([{ id: 'ok' }, v]))[1].err, 'invalid data: not an object at [data[1]]', nm)
             }
 
             //複本保留函數與Error之原值(cloneDeep對頂層者回傳空物件), error事件所收之數據同輸入
@@ -209,8 +208,8 @@ describe('unit-rowinput', function() {
             //陣列之空位視為undefined
             let holes = [{ id: 'ok2' }]
             holes[2] = { id: 'ok3' }
-            assert.equal((await rej(w.insert(holes))).message, 'invalid data: not an object at [data[1]]')
-            assert.deepEqual(f.rows(N), [{ id: 'ok' }])
+            assert.equal((await rej(w.insert(holes))).message, 'invalid data[1]: must be an object')
+            assert.deepEqual(f.rows(N), [])
         })
 
     })

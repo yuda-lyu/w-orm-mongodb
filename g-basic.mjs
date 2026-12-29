@@ -46,7 +46,7 @@ async function test() {
     //wo
     let wo = WOrm(opt)
 
-    //on change, 資料實際異動成功後發出
+    //on change, 操作整批成功後發出(含0筆異動, 實際筆數看res)
     wo.on('change', function(mode, data, res) {
         console.log('change', mode)
     })

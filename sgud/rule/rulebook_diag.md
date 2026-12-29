@@ -10,11 +10,11 @@
 | S2 | 逐筆 `err`:`saveOne` catch、`del` 逐筆 catch、`delGfs` 逐筆 catch | 驅動(外來) | `err: outMsg(err)` → `diag.mask`;`error` 事件之訊息為同一字串 |
 | S2' | 逐筆 `err: msgBad`/`msgBads[k]`(`saveOne` 不合格早退、`del`、`delGfs`) | 本套件固定詞彙 | 原樣(刻意不包) |
 | S3 | `finally` 內 `closeClient`(11 處) | 驅動(外來) | 2026-12-24 起**不對外拋出**,只經 `diag('client end failed', …, 'log')`(R-CLOSE-01);原為 `diag.err` 遮罩後拋出而取代操作之結果 |
-| S4 | `cloneData`(`insert`、`insertBulk`、`save`、`del`,`try` 之外) | 使用端輸入之存取器/Proxy(外來) | 2026-11-20 oro557d4(第 557 項 A3)起**不再轉出外來值、不經 `diag.err`**:複製處拋錯者回 `null`,呼叫端 `rejectUnreadable` 走固定詞彙 `invalid data: must be a readable value` + `error` 事件恰一次(數據參數 `null`,R-READABLE-01 規則句 10);原為 `diag.err` 遮罩後轉出且不發 `error` 事件。複製**之後**才讀取之外來值(原型上之存取器)仍經 S1 之 `outErr` 遮罩(`unit-diagwire` S4 第二組釘住) |
+| S4 | `cloneData`(`insert`、`insertBulk`、`save`、`del`,`try` 之外) | 使用端輸入之存取器/Proxy(外來) | 2026-11-20 oro557d4(第 557 項 A3)起**不再轉出外來值、不經 `diag.err`**:複製處拋錯者回 `null`,呼叫端 `rejectUnreadable` 走固定詞彙 `invalid data: must be a readable value` + `error` 事件恰一次(數據參數 `null`,R-READABLE-01 規則句 10);原為 `diag.err` 遮罩後轉出且不發 `error` 事件。原型上之存取器於複製後不執行(R-OWNDATA-01) |
 | S5 | `genClient()`(11 呼叫點,皆在 `try` 內) | 驅動解析連線字串(外來) | 經 S1;樣式 `mongoHostEcho` 遮回顯之主機位址項 |
 | S6 | 內部轉手:`_writeGfs` 與 `selectByPkGfs` 之 `pm.reject(err)`(各 1 處)、`_uploadGfs` 與 `_insertByTx` 之 `throw err`、`_insertByUndo` 與 `undoAndThrow` 之 `throw errIns`、`_findGfs` 之 `Promise.reject(res)` | 驅動 | 不遮(原值供 `isDupIdx`、`isDupCode`、`ENOENT` 判定與 `delGfs` 逐筆使用),由接住處之 S1/S2 遮罩後才對外 |
 | S7 | 建構期 `throw new Error('invalid opt.<名>: …')` | 本套件固定詞彙 | 原樣(不包) |
-| S8 | `emitChange`/`emitError` 之 catch → `diag(…, 'log')`(2 處) | 使用端訂閱函數(外來) | 經 `getDiag`(預設只輸出標籤與摘要) |
+| S8 | `emitChange`/`emitError` 交給 `evEmit` 之 `funError` → `diag(…, 'log')`(2 處),同步拋錯與回傳之 promise 被拒絕各一次(R-EVSEND-01) | 使用端訂閱函數(外來) | 經 `getDiag`(預設只輸出標籤與摘要) |
 | S8' | `closeClient`、`undoAndThrow` 之 catch → `diag(…, 'log')`(2 處,2026-12-24) | 驅動(外來) | 同上;`undoAndThrow` 另拋固定詞彙(不遮),其 `cause` 經 `outErr` 遮罩(R-ATOMIC-01 規則句 7) |
 | S9 | `console`/`process.stdout|stderr`/`emitWarning`(src) | — | 0 處(除 wsemi 內之 `getDiag`) |
 | S10 | 驅動自身日誌(`MONGODB_LOG_*`、`mongodbLogPath`)與 `process.emitWarning` | 驅動 | 預設關閉,環境變數明示開啟,不經本套件出口;README 載明(不改) |
@@ -23,10 +23,10 @@
 
 - `Grep "res = outErr\(err\)" src/` → 11 處;`Grep "res = err\b" src/` → 1 處(`_findGfs` 內)。
 - `Grep "err: outMsg\(err\)" src/` → 3 處;`Grep "err: getErrMsg\(" src/` → 0 處。
-- `Grep "await closeClient\(client, '|client\.close\(\)" src/` → 11 處(各帶自己之操作別)與 1 處(`closeClient` 內);`Grep "data = cloneData\(data\)|cloneRows\(data\)|cloneDeep\(" src/WOrmMongodb.mjs` → 4 處、1 處(`cloneData` 內)與 1 處(`emitChange`,註解不計);複製本身在 `src/cloneRows.mjs`(R-ROWUNIT-01 第6點)。
+- `Grep "await closeClient\(client, '|client\.close\(\)" src/` → 11 處(各帶自己之操作別)與 1 處(`closeClient` 內);`Grep "data = cloneData\(data(, true)?\)|copyRows\(|cloneDeep\(" src/WOrmMongodb.mjs` → 4 處、1 處(`cloneData` 內)與 1 處(`emitChange`,註解不計);複製本身在 `src/copyRows.mjs` 與 `src/cloneRows.mjs`(R-OWNDATA-01、R-ROWUNIT-01)。
 - `Grep "cvOrmFind\(|find = cvFind\(find\)" src/` → 1 處與 4 處;`Grep "throw ownErr\(|new Error\(" src/`(去註解)→ 5 處與 3 處(建構期 throw 2〔`throwUnreadable`、url/db/cl〕、`ownErr` 內)。
 - `Grep "new MongoClient\(|client = genClient\(\)" src/` → 1 處與 11 處;`Grep "\bdiag\(" src/` → 4 處且皆 `'log'` 結尾(標籤 `change handler threw`、`error handler threw`、`client end failed`、`undo partial insert failed`)。
-- `Grep "console\.|process\.(stdout|stderr)|emitWarning" src/` → 0 處;`src/` 只有 `WOrmMongodb.mjs`;驅動端:`Grep "emitWarning|process\.(stdout|stderr)|console\." node_modules/mongodb/lib`(見 `sgud/exp/experience.md`)。
+- `Grep "console\.|process\.(stdout|stderr)|emitWarning" src/` → 0 處(`src/` 之 5 檔皆然;只有 `WOrmMongodb.mjs` 使用診斷出口);驅動端:`Grep "emitWarning|process\.(stdout|stderr)|console\." node_modules/mongodb/lib`(見 `sgud/exp/experience.md`)。
 
 **對應測試**(`npm test` 即全跑;單檔:`npx mocha test/unit-diagwire.test.mjs --timeout 60000`)
 

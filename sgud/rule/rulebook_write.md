@@ -20,7 +20,7 @@
    - **逐筆錯誤之索引為輸入陣列之位置**(`setErrIdx`):同批重複者與已存在者不送出,驅動所給者為送出位置,拋出前換回;補償與交易兩路徑皆同,清除失敗而置於 `cause` 者亦同.改寫驅動逐筆錯誤內層 `err.index`(外層之 `index` 為其存取器),改寫失敗不得影響其後之清除與拋出.
 6. **清除**(`undoAndThrow`、`undoRows`).以本次於用戶端產生之 `_id` 刪除,每 10000 個一段.
    - `_id` 由本套件於送出前補上(`setRids`,`insert` 與 `insertBulk` 共用),**不得交由驅動補**:連線字串帶 `forceServerObjectId=true` 時驅動不補而由伺服器產生,失敗後即無從刪除;驅動於送出前即失敗者也可能只補了一部分.
-   - 呼叫端不得給予 `_id`(R-KEYNAME-01)與列須為一般物件(R-ROWOBJ-01)是本點成立之前提.
+   - 呼叫端不得給予 `_id`(R-KEYNAME-01)、列須為物件(R-ROWSHAPE-01)且不帶可呼叫之 `toBSON`(R-ROWOBJ-01)是本點成立之前提.
    - `undoRows` 仍濾除沒有 `_id` 之列(防護):`undefined` 會被序列化成 `null` 而刪到 `_id` 為 `null` 之列.
 7. **清除失敗**.拋固定詞彙 `can not undo partial insert, some data may remain`(`ownErr`,不經遮罩),原錯誤經 `outErr` 遮除憑證後置於 `cause`,清除之錯誤交診斷輸出(標籤 `undo partial insert failed`).外層訊息不得引用 `cause` 之文字;JSDoc 與 README 須寫明 `cause` 可能含資料值.
 8. **GridFS**.驅動之 GridFS 寫入不支援交易,兩種部署皆以清除達成:每檔上傳前先產生並記下 `files_id`,任一檔失敗(主鍵已存在者除外)即以 `delFiles` 清除本批全部.`delFiles` 先 `files` 後 `chunks`,他方先刪者為未命中而非錯誤;`delGfs`、`delAllGfs` 亦用它,回報之 `nDeleted` 為實際刪除數.
@@ -46,6 +46,7 @@
 | `undoAndThrow\(` | 3 | 定義 1,呼叫 2(`undoRows`、`insertGfs`) |
 | `undoRows\(` | 3 | 定義 1,呼叫 2(`insert`、`insertBulk` 之補償) |
 | `setRids\(` | 3 | 定義 1,呼叫 2(`insert`、`insertBulk`);新增以 `_id` 補償之入口須先呼叫 |
+| `delRids\(` | 3 | 定義 1,呼叫 2(`insert`、`insertBulk`),於補償之後、發事件之前(R-EVRES-01) |
 | `setErrIdx\(` | 3 | 定義 1,呼叫 2(`_insertByTx`、`_insertByUndo`);`insertBulk` 全數送出,送出位置即輸入位置,不套 |
 | `delFiles\(` | 5 | 定義 1,呼叫 4(`_uploadGfs` 清除已存在者所遺之 chunks、`insertGfs`、`delGfs`、`delAllGfs`) |
 | `getExistIds\(` | 3 | 定義 1,呼叫 2 |
@@ -81,22 +82,21 @@
 8. 未驗證:真實之分片叢集(只以假伺服器驗路徑判定)、`mongodb+srv` 連線字串、寫入已生效而寫入確認未達成(write concern 逾時)時之結果.
 9. 拋出之錯誤另有驅動之 `insertedIds`(以送出位置為鍵),不換算.
 
-## R-ROWOBJ-01 寫入之列須為一般物件
+## R-ROWOBJ-01 寫入之列不得帶可呼叫之 `toBSON`
 
 **規則句**
 
-1. `insert`、`insertBulk`、`save` 之各筆須為一般物件(`isRow`):標籤為 `[object Object]`,且沒有可呼叫之 `toBSON`(自有、不可列舉或繼承).不合者於連線前拒收,訊息為固定詞彙 `invalid data: not an object at [data[<k>]]`;`insert`、`insertBulk` 整批 `reject`,`save` 該筆 `ok: 0` 且同批其他筆照常.
-2. 理由:驅動對 `Map` 存其項目,對帶 `toBSON` 者存其回傳值,皆不是本套件所檢核與補上 `id`、`_id` 之自有欄位;寫入之內容未經檢核,且失敗時以 `_id` 刪不到本批已寫入者,或刪到別人的列.
-3. **複製之前與之後各判一次**:不可列舉之 `toBSON`、標籤為 `[object Arguments]` 者於複本上看不出(深拷貝轉為一般物件);複本上之判定為檢查之值即使用之值.
-4. 判定時拋錯者(`toBSON` 為拋錯之存取器)視為不是一般物件.逐筆各自判定,一筆拋錯不影響其他筆.
-5. 先於補主鍵與其他檢核;`autoGenPk` 為假時,`save` 遇不是一般物件而無 `id` 者亦只該筆 `ok: 0`.
+1. `insert`、`insertBulk`、`save` 之各筆不得帶可呼叫之 `toBSON`(自有、不可列舉或繼承).不合者於連線前拒收,訊息為固定詞彙 `invalid data: not an object at [data[<k>]]`;`insert`、`insertBulk` 整批 `reject`,`save` 該筆 `ok: 0` 且同批其他筆照常.不是物件之元素另依 R-ROWSHAPE-01 整批拒絕,並先於本條.
+2. 理由:驅動對帶 `toBSON` 者存其回傳值,不是本套件所檢核與補上 `id`、`_id` 之自有欄位;寫入之內容未經檢核,且失敗時以 `_id` 刪不到本批已寫入者,或刪到別人的列.
+3. **複製之前判定**(`getPres`):不可列舉之 `toBSON` 於複本上看不出.取值以 `peek`,不執行存取器;以存取器提供之 `toBSON` 於複本上遮蔽(R-OWNDATA-01),驅動亦不會呼叫.自有之存取器於複製時讀成資料屬性,故複本上再判一次(`procDoc`).
+4. 判定時拋錯者(`Proxy` 之陷阱)於此視為未帶,由其後之複製(不可讀者整批拒絕)或複本上之判定處置.逐筆各自判定,一筆拋錯不影響其他筆.
+5. 先於補主鍵與其他檢核;`autoGenPk` 為假時,`save` 遇此種列而無 `id` 者亦只該筆 `ok: 0`.
 6. 沒有 `toBSON` 之類別實例照收,只存自有可列舉之欄位.只管各筆本身,欄位之值不受限.
-7. 只有一筆而直接傳入非一般物件(如 `Map`)者,於入口即為「無數據」(R-READABLE-01),不在此列;陣列只有 1 筆而該筆為 `null`、`undefined`、空字串、`NaN`、空陣列者亦同(入口之 `isearr` 判定),兩筆以上者照拒.陣列只有 1 筆而該筆為沒有欄位之物件(`[{}]`)者為一列(R-EMPTYROW-01).
-8. `insertGfs` 展開為新物件且只用 `id`、`u8a`,不套;`del`、`delGfs` 只讀 `id`,不套.
+7. `insertGfs` 展開為新物件且只用 `id`、`u8a`,不套;`del`、`delGfs` 只讀 `id`,不套.
 
-**盤點指令**:`isRow\(` 3(定義 1,呼叫 2:`getPres`、`procDoc`);`getPres\(` 4(定義 1,呼叫 3:`insert`、`insertBulk`、`save`);`procDoc\(` 3(定義 1,呼叫 2:`procDocs`、`save`).新增把呼叫端之列交給 `insertMany`、`updateOne` 之入口,須經 `getPres` 與 `procDoc`.
+**盤點指令**:`getPres\(` 4(定義 1,呼叫 3:`insert`、`insertBulk`、`save`);`procDoc\(` 3(定義 1,呼叫 2:`procDocs`、`save`).新增把呼叫端之列交給 `insertMany`、`updateOne` 之入口,須經 `getPres` 與 `procDoc`.
 
-**對應測試**:`test/unit-keyname.test.mjs`〈a row that is not an ordinary object …〉(15 種列 × 3 個入口、不連線、固定詞彙、呼叫端之物件不被改寫)與〈what stays accepted〉(對照);`test/api-pk-own.test.mjs` 之 `null`、`5` 兩案.
+**對應測試**:`test/unit-keyname.test.mjs`(各種帶 `toBSON` 之列 × 3 個入口、不連線、固定詞彙、呼叫端之物件不被改寫)與〈what stays accepted〉(對照).
 
 ## R-KEYNAME-01 資料頂層之鍵不得為 `_id`、含 `.`、以 `$` 開頭
 
@@ -107,7 +107,8 @@
    - 自有可列舉而含 `.`:`invalid data: key contains "." at [data[<k>].<invalid key>]`.
    - 自有可列舉而以 `$` 開頭:`invalid data: key starts with "$" at [data[<k>].<invalid key>]`.
 2. **`_id` 之判定在複製之前與之後各一次**.驅動以讀取 `doc._id` 判斷是否已有而決定要不要產生,BSON 則只送自有可列舉之鍵:繼承或不可列舉之 `_id` 會使「讀得之值」與「庫內之值」不同,補償即刪到別人的列而留下本批的列.深拷貝只取可列舉者,故不可列舉者須於複製前(`getPres`)判定;繼承者與可列舉者於複本上判定(`chkDoc`,檢查之值即使用之值).
-   - 讀取時拋錯之 `_id`(繼承之存取器)一律得固定詞彙 `key is reserved`,不外拋存取器之文字;未帶 `_id` 之列於檢核途中拋錯者照拋,由診斷出口遮除憑證.
+   - 兩處之判定皆只看鍵是否存在,不讀其值,故不執行存取器;以存取器提供之 `_id` 亦為保留鍵.
+   - 本套件自行加上之 `_id` 於寫入結束後、發事件前移除(R-EVRES-01),故事件之 `data` 可直接交給 `insert`、`save`.
 3. 巢狀物件內之鍵不限:`save` 之 `$set` 只把頂層之鍵當成路徑.
 4. 通道同孤立代理字元(R-ORMSTR-01):`insert`、`insertBulk` 整批 `reject` 且不連線;`save` 該筆 `ok: 0` 且同批其他筆照常.檢核順序為主鍵、字串良構、頂層鍵名.
 5. 判定放在本套件,不移到 wsemi 之 `chkOrmData`:只有本後端以 `$set` 與 `_id` 運作,放共用函數會使其他後端一併拒收.
@@ -140,8 +141,9 @@
 **已知限制**
 
 1. 只有用戶端時限:逾時後伺服器可能仍在執行,寫入之結果不明.單筆寫入遇斷線者結果同樣不明,且不帶 `code`.
-2. 交易路徑由驅動於 120 秒內反覆重試,每次另含中止交易之指令,故上限約為 120 秒加 3 倍時限(預設值時約 15 分鐘),調小 `queryTimeoutMs` 不縮短這 120 秒.測試不得以「數秒內落定」要求此路徑.
-3. 逐筆結果(`save`、`del`、`delGfs`)之 `err` 為字串,不帶代碼.
+2. 伺服器收下連線而不回應握手者,`reject` 之當下該連線可能仍在(見 R-CLOSE-01).
+3. 交易路徑由驅動於 120 秒內反覆重試,每次另含中止交易之指令,故上限約為 120 秒加 3 倍時限(預設值時約 15 分鐘),調小 `queryTimeoutMs` 不縮短這 120 秒.測試不得以「數秒內落定」要求此路徑.
+4. 逐筆結果(`save`、`del`、`delGfs`)之 `err` 為字串,不帶代碼.
 
 ## R-CLOSE-01 關閉連線失敗不改變操作之結果
 
@@ -149,12 +151,18 @@
 
 **盤點指令**:`closeClient\(` 12(定義 1,呼叫 11,各帶自己之操作別);`client\.close\(\)` 1(`closeClient` 內).
 
-**對應測試**:`test/unit-closefail.test.mjs`(11 個函數 × 操作成功與失敗);`test/unit-diagwire.test.mjs` S3(遮罩).
+**對應測試**:`test/unit-closefail.test.mjs`(11 個函數 × 操作成功與失敗);`test/unit-diagwire.test.mjs` S3(遮罩);`test/unit-closeconn.test.mjs`(11 個函數 × 握手、認證、指令各回錯誤而伺服器不關線:`reject` 之當下未關閉之連線為 0).
 
-## R-EVRES-01 `change` 事件之 `res` 為複本
+**已知限制**:伺服器收下連線而不回應握手者,`reject` 之當下仍有 1 條連線,為驅動之監控連線,沒有公開介面可中止;由驅動於 `connectTimeoutMS`(預設 30 秒)內關閉(`unit-closeconn` 釘住其終會關閉).
 
-**規則句**:`emitChange` 於有訂閱者時才發出,並傳 `cloneDeep(res)`:訂閱函數改寫之不得影響回傳值.無訂閱者時不複製(大量列之 `returnList` 省去一次複製).`data` 不複製,屬呼叫端輸入之複本.
+## R-EVRES-01 `change` 事件之 `res` 為複本,`data` 不含 `_id`
 
-**盤點指令**:`cloneDeep\(` 3(`cloneData` 2、`emitChange` 1);`ee\.emit\('change'` 1.
+**規則句**
 
-**對應測試**:`test/unit-resopt.test.mjs`〈change event〉(8 個整批發出之函數與 `save` 逐筆之 `insert` 事件).
+1. `emitChange` 於有訂閱者時才發出,並傳 `cloneDeep(res)`:訂閱函數改寫之不得影響回傳值.無訂閱者時不複製(大量列之 `returnList` 省去一次複製).`data` 不複製,屬呼叫端輸入之複本.派發方式見 R-EVSEND-01.
+2. `insert`、`insertBulk` 於寫入結束後、發事件前移除自己加上之 `_id`(`delRids`),成功與失敗皆然.`_id` 為內部欄位,留在 `data` 內者再交給 `insert`、`save` 會因 R-KEYNAME-01 被拒收.
+3. 移除須在補償(`undoRows`)之後:補償以 `_id` 刪除.
+
+**盤點指令**:`cloneDeep\(` 1(`emitChange`);`delRids\(` 3(定義 1,呼叫 2).
+
+**對應測試**:`test/unit-resopt.test.mjs`〈change event〉(8 個整批發出之函數與 `save` 逐筆之 `insert` 事件);`test/unit-eventsend.test.mjs`(`data` 不含 `_id`,可再交給 `save`、`insert`);`test/api-diaglog.test.mjs`(固定預期值).

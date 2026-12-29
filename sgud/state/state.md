@@ -2,7 +2,7 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見 `sgud/exp/experience.md`)。藍圖(規則)見 `sgud/rule/rulebook.md`(R-DIAG-01 之細節見 `sgud/rule/rulebook_diag.md`)。
 
-- 套件版本:`package.json` 1.2.90(發布由使用者或主控負責).相依:`wsemi` ^1.9.128(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
+- 套件版本:`package.json` 1.2.92(發布由使用者或主控負責).相依:`wsemi` ^1.9.129(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
 - 本檔於 2026-10-28(mongo-run01)首次建立;更早之功能現況請以 `sgud/rule/rulebook.md` 之 R-FIND-01、R-ORMSTR-01 與〈破壞性變更紀錄〉為準。
 
 - 2026-12-27 主控驗收(排程第 1681 項):`opt`、`opt.url`、`opt.db`、`opt.cl` 給了而無效者建構時拒絕(規則 R-STOREOPT-01);自寫探測 66 項全符合,整套 `npm test`(經測試鎖)6,872 passing、0 failing(12 分).
@@ -17,7 +17,12 @@
 | 字串良構檢核(主鍵、資料字串值與鍵名、`opt.url/db/cl`)、`new MongoClient` 於 `try` 內 | R-ORMSTR-01 | `api-wellformed`、`api-basic`、`api-gfs`、`api-find-whitelist-gfs` | 完成 |
 | 基本操作、事件(`change`/`error`)、`autoGenPk`、GridFS、跨行程併發 | (README) | `api-basic`、`api-gfs`、`api-insertbulk-rs` | 完成 |
 | `insert`、`insertBulk`、`insertGfs` 全有全無,只略過主鍵已存在者;`delGfs`、`delAllGfs` 遇他方先刪視為未命中 | R-ATOMIC-01 | `unit-insertatomic`、`unit-gfsfail`、`api-basic`、`api-insertbulk-rs`、`api-gfs` | 完成(見下) |
-| 寫入之列須為一般物件(標籤為 `[object Object]` 且沒有可呼叫之 `toBSON`) | R-ROWOBJ-01 | `unit-keyname`、`api-pk-own` | 完成(見下) |
+| 寫入之列不得帶可呼叫之 `toBSON` | R-ROWOBJ-01 | `unit-keyname` | 完成(見下) |
+| `change`、`error` 經 wsemi `evEmit` 派發:每個訂閱函數皆被呼叫,拋錯與 `async` 拒絕各輸出一次診斷;`insert`、`insertBulk` 之事件 `data` 不含 `_id` | R-EVSEND-01、R-EVRES-01 | `unit-eventsend`、`api-diaglog` | 完成(2026-12-29;晚於 1.2.92) |
+| 批次之元素須為物件,否則整批拒絕;是否陣列只看 `Array.isArray`,自訂標籤之物件為一列 | R-ROWSHAPE-01 | `unit-rowshape`、`unit-keyname` | 完成(2026-12-29) |
+| 檢核通過之值即寫入之值:原型上之存取器不執行;他領域之內建值同本領域;緩衝區已分離者拒絕;呼叫當下之快照 | R-OWNDATA-01、R-SNAPSHOT-01 | `unit-copyrows`、`unit-interfere` | 完成(2026-12-29) |
+| 寫入之無效 `Date` 存為 `null` | R-BADDATE-01 | `unit-copyrows`、`unit-rowinput` | 完成(2026-12-29) |
+| GridFS 讀寫之複製量與檔案大小成正比 | R-GFSBYTES-01 | `unit-gfsbytes` | 完成(2026-12-29) |
 | 資料頂層之鍵 `_id`、含 `.`、`$` 開頭者拒收 | R-KEYNAME-01 | `unit-keyname`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
 | 輸入之列:同一物件於一批內出現多次者各為一列、寫入之 `undefined` 欄視為未給、`[{}]` 為一列、無數據時仍檢核選項、`save` 同批同主鍵以最後一筆為準 | R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01、R-SAMEPK-01 | `unit-rowinput`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
 | 時限選項 `connectTimeoutMs`、`queryTimeoutMs`,逾時者補 `code: 'TIMEOUT'` | R-TIMEOUT-01 | `unit-timeout` | 完成(見下) |
@@ -32,7 +37,7 @@
 ### R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01、R-SAMEPK-01(晚於 1.2.88)
 
 - 規則、入口對照與盤點指令見 `sgud/rule/rulebook_row.md`;不相容變更見 README〈破壞性變更〉之「晚於1.2.88」一節與 `rulebook_breaking.md` 第 9 項.
-- 實作:`cloneData` 逐元素各自深拷貝;`hasRows` 集中判定有無數據,六個入口共用;`updateOne` 與 4 處 `insertMany` 明定 `ignoreUndefined: true`;`save` 於選項檢核後才回傳無數據之結果.
+- 實作:`cloneData`(`src/copyRows.mjs`、`src/cloneRows.mjs`)逐元素各自深拷貝;`src/hasRows.mjs` 集中判定有無數據,六個入口共用;`updateOne` 與 4 處 `insertMany` 明定 `ignoreUndefined: true`;`save` 於選項檢核後才回傳無數據之結果.
 - 舊版已把 `undefined` 存成 `null` 之列不遷移,同一資料表可能兩種並存.
 
 ### R-ATOMIC-01、R-ROWOBJ-01、R-KEYNAME-01、R-TIMEOUT-01、R-CLOSE-01、R-EVRES-01(晚於 1.2.87)
@@ -59,7 +64,7 @@
 
 ### R-PKOWN-01 主鍵只認自有可列舉之資料屬性(2026-11-20,omg569,第 569 項)
 
-- 實作(`src/WOrmMongodb.mjs`):`isOwnPk(v)`(`Object.prototype.propertyIsEnumerable.call(v, 'id')`,不呼叫 getter)、`setPk(v, id)`(物件之列一律 `defineProperty`,非物件之列賦值)、`getDelPk(v)`(`get` 取值,有效字串才查 `isOwnPk`,繼承者回 `undefined`)、`procPk`(`id` 為未帶或 `!isOwnPk(v)` → 補值/整批 reject)、`del`/`delGfs` 之取值改 `getDelPk`。判定先取值、值為未帶即短路,只有值為給了才查描述子。站點全集、修前/修後與盤點指令見帳本 R-PKOWN-01。
+- 實作(`src/WOrmMongodb.mjs`):`isOwnPk(v)`(`Object.prototype.propertyIsEnumerable.call(v, 'id')`,不呼叫 getter)、`setPk(v, id)`(物件之列一律 `defineProperty`,非物件之列賦值)、`getDelPk(v)`(自有可列舉者讀其值,其餘以 `peek` 取值而不執行存取器,繼承者回 `undefined`)、`procPk`(`id` 為未帶或 `!isOwnPk(v)` → 補值/整批 reject)、`del`/`delGfs` 之取值改 `getDelPk`。判定先取值、值為未帶即短路,只有值為給了才查描述子。站點全集、修前/修後與盤點指令見帳本 R-PKOWN-01。
 - 不相容變更(README〈破壞性變更〉、JSDoc、帳本〈破壞性變更紀錄〉第 6 項已同步;`version` 未改):見上表列。
 - 已知缺口/待辦(待主控裁示,見帳本 R-PKOWN-01 已知限制):①自有可列舉 `id` 而原型上有 frozen/僅 getter 之同名 `id` 時 `cloneDeep` 拋 `TypeError`(修前即有,`insert`/`insertBulk`/`save`/`del` 整批 reject `invalid data: must be a readable value`,`insertGfs`/`delGfs` 正常),非本規則所引入,未改;②`delGfs` 之 `Proxy` 列僅以 `get` 陷阱虛擬 `id` 者視為未帶。
 
@@ -74,7 +79,7 @@
 - 不相容變更(README〈破壞性變更〉、JSDoc、帳本〈破壞性變更紀錄〉第 5 項已同步;`version` 未改):`data` 不可讀由「無數據之正常結果」改 reject;`option`/`opt` 不可讀由原生錯誤(或靜默取預設)改固定詞彙;`u8a` 不可讀訊息加 `: must be a readable value`;`selectByPk`/`selectByPkGfs` 之 `pk` 不可讀由回 `null` 改 reject `invalid pk: must be a readable value`(oro557d3)。
 - oro557d3(2026-11-20 接續,主控裁定):①`selectByPk`/`selectByPkGfs` 之 `pk` 於 `!isestr(pk)` 分支內 `chkReadable(pk)`(預設,只讀標籤),不可讀者 reject `invalid pk: must be a readable value`(`error` 事件恰一次、數據參數 `null`、不連線),可讀而非字串仍 `null`(`src` 另有 `selectByPk`/`selectByPkGfs` 各 1 處新探針,`chkReadable(` 共 11 處);②存取器核對:建構 `opt` 四鍵、`option.returnList`/`option.autoInsert`、長度為 1 之陣列 `[0]` 之讀取處交件時即為固定詞彙,不需改碼,由 S3、S8 釘住;`opt.logDetail`/`opt.funLog` 存取器維持(wsemi `getDiag`);③前一輪(oro557d2)被終止所留之 `rejectIn`/`chkUnreadable`(存取器維持原例外文字,違反規則四第 2 點更正)已整批還原。
 - **oro557d4(2026-11-20,第 557 項全族對齊輪 A1~A6;主控更正規則四第 3 點)**:逐代號實測(探針 724 格,修前 = 本輪開始之工作樹)A1、A2、A5、A6 與頂層之 A4 已合(0 格差異),**A3 不合 → 已改**:①`cloneData` 之 catch 回 `null`(不再 `throw diag.err(err)`),`insert`/`insertBulk`/`save`/`del` 之 `if (data === null) { return rejectUnreadable(<入口>, 'data') }`(4 處);②`insertGfs`:展開(含陣列元素讀取)包 `try` → `mkReadErr('data')`,再 `each(rows)` 掃 `id` 值(`!== undefined/null` 且非字串者 `isUnreadable(id)`)與 `u8a` 值(`chkReadable`)先於逐筆檢核,`u8aOks` 記 `isu8arr` 判定供逐筆檢核沿用(wsemi 1.9.78 以前有效 `u8a` 標籤只讀一次;1.9.79 起以內部槽判定、標籤讀 0 次,「判定一次或兩次」已不可觀察,見帳本 R-READABLE-01 規則句 10);③`delGfs`:`data`/`ids` 之讀取包 `try` → `mkReadErr('data')`,`id` 值不可讀(`chkPk` 回非 `null` 之分支內 `isUnreadable(id)`)整批 reject;④**A4**:`mkReadErr` 登記於 `readErrs`(WeakSet),`emitError` 對其傳 `null`(`insertGfs` 之 `u8a` 不可讀之數據參數由原值改 `null`)。全部走固定詞彙 `invalid data: must be a readable value`、`error` 事件恰一次、不連線、不寫入、不刪除;複製處不分辨原因(原型為 `null` 之 `Date`、50000 層巢狀亦同)。GFS 系只讀實際用到之欄位(`insertGfs`:展開之自有存取器、`id`/`u8a` 之值;`delGfs`:`id`),其餘欄位不被讀取而維持成功;範圍只到複製處(複製之後讀取原型上之存取器所拋者維持外來錯誤診斷出口)。不相容變更(README〈破壞性變更〉、JSDoc、帳本〈破壞性變更紀錄〉第 5 項、R-DIAG-01 S4 已同步;`version` 未改)。
-- 已知缺口/待辦(詳見帳本 R-READABLE-01 已知限制):①複製**之後**才讀取之原型上之存取器等(`Object.create({ get id() { throw … } })`)維持外來錯誤診斷出口(經 `outErr` 遮除憑證,`error` 事件數據參數不變;主控 07:5x 裁,不擴大);`id` 為物件而其內部成員不可讀者,doc 4 入口 `invalid data: …`、GFS 兩入口為 `invalid id: not a string`/`ok:0`(無深拷貝階段之自然差異,待主控確認);`insertGfs` 之 `u8a` 為已撤銷之 `Proxy` 之訊息為 `invalid data[<k>].u8a: must be a readable value`(沿用 oro557d 之 V19 詞彙,非 `invalid data: …`,待主控確認是否統一);②`option.autoInsert` 可讀而非布林值之處理不變(**主控已裁維持**);③wsemi `chkReadable` 之 `ownKeys` 讀取範圍缺口(繼承鍵之 receiver 描述子)與讀鍵成本,已併入 wsemi 批 10(不發 issue,主控裁定),列回饋。
+- 已知缺口/待辦(詳見帳本 R-READABLE-01 已知限制):①(**已解除**,2026-12-29)原型上之存取器不再執行(R-OWNDATA-01);`id` 為物件而其內部成員不可讀者,doc 4 入口 `invalid data: …`、GFS 兩入口為 `invalid id: not a string`/`ok:0`(無深拷貝階段之自然差異,待主控確認);`insertGfs` 之 `u8a` 為已撤銷之 `Proxy` 之訊息為 `invalid data[<k>].u8a: must be a readable value`(沿用 oro557d 之 V19 詞彙,非 `invalid data: …`,待主控確認是否統一);②`option.autoInsert` 可讀而非布林值之處理不變(**主控已裁維持**);③wsemi `chkReadable` 之 `ownKeys` 讀取範圍缺口(繼承鍵之 receiver 描述子)與讀鍵成本,已併入 wsemi 批 10(不發 issue,主控裁定),列回饋。
 
 ### R-CLIENTERR-01 連線空檔中斷(2026-10-31,第 209 項)
 
@@ -85,18 +90,21 @@
 
 ### R-DIAG-01 診斷輸出與遮罩(2026-10-29,mig-mongo;原 mongo-run01 之自寫 `src/getDiag.mjs` 已刪)
 
-- 實作:`src/WOrmMongodb.mjs` 建構段 `getDiag(opt, { secrets: getDiagSecrets({ urls: [url] }), codes: ['mongoServer'], patterns: ['mongoHostEcho'], safeKeys: ['mode'] })`(wsemi);`ours`/`ownErr`/`cvFind`/`outErr`/`outMsg`/`closeClient`/`cloneData` 為本套件之接縫;`src/` 只有 `WOrmMongodb.mjs`。
+- 實作:`src/WOrmMongodb.mjs` 建構段 `getDiag(opt, { secrets: getDiagSecrets({ urls: [url] }), codes: ['mongoServer'], patterns: ['mongoHostEcho'], safeKeys: ['mode'] })`(wsemi);`ours`/`ownErr`/`cvFind`/`outErr`/`outMsg`/`closeClient`/`cloneData` 為本套件之接縫;`src/` 之其餘 4 檔不使用診斷出口。
 - 站點:11 函數之批次 `catch` 皆 `res = outErr(err)`(外來值經 `diag.err`、固定詞彙錯誤原樣);逐筆 `err`(save、del、delGfs)經 `outMsg` → `diag.mask`;`finally` 內關閉連線之外來值經 `diag.err`(`try` 外 `cloneDeep` 之外來值自 2026-11-20 oro557d4 起不再轉出、不經 `diag.err`,改固定詞彙 `invalid data: must be a readable value`,見 R-READABLE-01);`emitChange`/`emitError` 之訂閱函數拋錯 → `diag(…, 'log')`(stdout)。全表見 `sgud/rule/rulebook_diag.md`。
 - 對外行為變化(README〈破壞性變更〉):`logDetail` 輸出多標籤且為遮罩副本;含憑證之對外錯誤值為同類別副本(不再原地改寫),擴及全部外來值;單獨帳號不遮(`proxyUsername` 之值原樣、`CORP/帳號` → `***/***`);固定詞彙錯誤不遮。resolve 內容與事件 payload 不變(`test/tools/diagGolden.json` 對照 HEAD)。
 - 已知缺口/待辦:
   1. 摘要 `errType` 對驅動錯誤類別恆為 `Error`(未宣告 `types`;待主控裁示是否宣告驅動類別名,不影響遮罩)。
   2. P8:`getDiagBriefErr` 不需另讀 `codeName`(真驅動 24 種錯誤形態實測,證據在主控證據夾 `agent-out/mig-mongo-p8-證據.json`)。
   3. 驅動自身日誌(`MONGODB_LOG_*`、`mongodbLogPath`)與 `process.emitWarning` 不經出口(預設關閉;文件化,不改)。
-  4. `dist/`、`docs/` 未重新建置(發布流程自動產製);已於暫存目錄打包驗證:UMD 工廠相依仍只有 `mongodb`、`stream`(`require("util")` 來自 lodash,修前同),UMD +33.8 KB。
+  4. `dist/`、`docs/` 未重新建置(發布流程自動產製);已於暫存目錄打包驗證:UMD 工廠相依為 `mongodb`、`stream`、`util`(`util` 為 Node 內建,由 `src/hasRows.mjs`、`src/copyRows.mjs`、`src/cloneRows.mjs` 使用)。
   5. 發布與版號由主控/使用者決定;`package-lock.json` 因 Verdaccio 不寫 `resolved` 而有大量噪音 diff(見 experience)。
   6. 下游:凡以含憑證之 reject 做 `===` 身分比較、或依賴 `logDetail` 裸輸出格式者受影響;依賴本套件之 `w-orm-*` 上層(如 w-serv-orm 之 mongo 後端)請留意 reject 副本與單獨帳號不遮。
 
 ## 最近一次驗證
+
+- 2026-12-29 事件發送、資料複製與輸入形狀(kc1775;R-EVSEND-01、R-EVRES-01、R-ROWSHAPE-01、R-OWNDATA-01、R-SNAPSHOT-01、R-BADDATE-01、R-GFSBYTES-01;wsemi 1.9.129):全套 `npm test` 31 檔 **7152 passing / 0 failing / 0 pending**.修前紅(改前 `src` 搭現行 6 個測試檔)193 案;42 處改動逐處改回皆有案轉紅.改前改後對拍(真 standalone 與 replica set,880 次隨機操作)回傳值、事件、資料庫內容 0 處不同,事件之 `_id` 除外(R-EVRES-01 之預期差異).變異檢查(改動行,抽樣 199 項)殺 177;其餘 22 項為補案 15(重跑皆被殺)、等價 5、走到變異處而懸置 2.打包後之檔重跑 8 個單元檔 542 passing.
+- 打包:外部相依多出 Node 內建之 `util`,已列入 `toolg/gDistRollup.mjs` 之 `globals` 與 `external`(2026-12-29),編譯無警告.
 
 - 2026-12-27 決定儲存位置之設定(ob1681 與修正輪 ob1681b;R-STOREOPT-01;wsemi 1.9.128):全套 `npm test` 之全部 25 檔逐檔執行 6872 passing/0 failing(修正輪只改 JSDoc 與 README).修前紅(改前 `src` 搭 `unit-storeopt`)120 案中 81 紅,其餘 39 案為前後皆綠之對照.變異檢查(改動行全數):85 項殺 70,存活 15 項皆為共用檔 `src/chkStoreOpt.mjs` 內以點結尾之規則(本套件三鍵不套),逐項比對為等價.新舊對拍(替身驅動,有效設定 300 種、隨機操作 1,500 組):回傳值、事件、`new MongoClient` 之引數與各資料表方法之引數 0 處不同.下游 w-runq-ws 之 `api-mongo-flow`、`api-mongo-input` 以工作樹之 `src` 執行:14 passing/0 failing.
 - 已知限制:`cl: 'a'` 之 GridFS 與 `cl: 'a.files'`、`cl: 'a.chunks'` 之一般資料表為同一處,不檢,README 與 JSDoc 已載明不可並用(R-STOREOPT-01 之 8.).

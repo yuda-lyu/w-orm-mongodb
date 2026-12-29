@@ -12,11 +12,13 @@ rollupFiles({
     fdTar,
     nameDistType: 'kebabCase',
     globals: {
+        'util': 'util',
         'events': 'events',
         'stream': 'stream',
         'mongodb': 'mongodb',
     },
     external: [
+        'util',
         'events',
         'stream',
         'mongodb',

@@ -221,7 +221,7 @@ let readable = [
     { name: 'Buffer', make: () => Buffer.from('abc') },
     { name: 'Uint8Array', make: () => new Uint8Array([1, 2, 3]) },
     { name: 'array Proxy whose ownKeys trap throws (judged by tag, length and [0] only, like isearr: keys are never read)', make: () => new Proxy([], { ownKeys: boom }) },
-    { name: 'Map Proxy whose ownKeys trap throws (tag [object Map]: keys are never read)', make: () => new Proxy(new Map(), { ownKeys: boom }) },
+    { name: 'Map Proxy (no own keys)', make: () => new Proxy(new Map([['id', 'a']]), {}) },
 ]
 
 //ENTRIES, 6個收資料容器之入口; noData為輸入為可讀而型別不符時之既有結果
@@ -769,11 +769,11 @@ describe('readable', function() {
             })
         }
 
-        //自有鍵只對標籤為[object Object]者讀取(iseobj所讀者): Buffer、型別陣列、String包裝物件等讀自有鍵須展開全部索引鍵, 判斷函數本即不讀;
-        //以偽稱標籤為Map之Proxy計數ownKeys陷阱(Proxy之標籤取自get陷阱之Symbol.toStringTag): 須為0次
+        //內建型別以內部槽判定、是否陣列只看Array.isArray(R-ROWSHAPE-01): 陣列與內建型別之自有鍵不讀(讀自有鍵須展開全部索引鍵);
+        //標籤可偽造, 故偽稱為Map等之一般物件仍讀其自有鍵: 沒有欄位者為無數據
         for (let tag of ['Map', 'Uint8Array', 'String', 'Array']) {
             for (let e of ENTRIES) {
-                it(`${e.api}: a container tagged [object ${tag}] that is not a data container is not enumerated by the probe`, async function() {
+                it(`${e.api}: a container tagged [object ${tag}] without own fields is no data, and an array is not enumerated`, async function() {
                     let cl = genCl()
                     if (e.seed) {
                         await seedCl(cl)
@@ -794,7 +794,7 @@ describe('readable', function() {
                     })
                     let r = await e.call(wo, data)
                     assert.deepStrictEqual(r, e.noData)
-                    assert.strictEqual(cnt.ownKeys, 0, `${e.api}: ownKeys trap was fired ${cnt.ownKeys} times for a [object ${tag}] container`)
+                    assert.strictEqual(cnt.ownKeys > 0, tag !== 'Array', `${e.api}: ownKeys trap was fired ${cnt.ownKeys} times for a [object ${tag}] container`)
                     assert.strictEqual(count.n, 0)
                     await dropCl(cl)
                 })
@@ -1326,30 +1326,33 @@ describe('readable', function() {
                 })
             }
 
-            //對照(範圍): 範圍只到複製處為止; 複製之後才讀取之原型上之存取器所拋者仍為外來錯誤(原例外), 不在A3(帳本已知限制, 經outErr遮除憑證)
+            //原型上之存取器一律不執行(R-OWNDATA-01), 故不拋錯: 其id視為未帶, insert、insertBulk、save補新主鍵, del該筆ok為0
             for (let e of ENTRIES.filter((v) => v.kind === 'doc')) {
-                it(`${e.api}: an id accessor on the prototype (read after the copy) keeps the foreign exception, out of A3`, async function() {
+                it(`${e.api}: an id accessor on the prototype is never run, the id counts as not given`, async function() {
                     let cl = genCl()
                     await seedCl(cl)
                     let wo = WOrm(genOpt(cl))
                     let evs = collect(wo)
+                    let nRun = 0
                     let proto = {
                         get id() {
+                            nRun++
                             throw new Error(TRAP)
                         },
                     }
                     let x = Object.create(proto, { name: { value: 'n', enumerable: true } })
-                    let rej = null
-                    try {
-                        await e.call(wo, x)
+                    let r = await e.call(wo, x)
+                    assert.strictEqual(nRun, 0)
+                    assert.strictEqual(nType(evs, 'error', e.api), e.api === 'del' ? 1 : 0)
+                    if (e.api === 'del') {
+                        assert.deepStrictEqual(r, [{ n: 0, nDeleted: 0, ok: 0, err: 'invalid id: not a string at [data[0].id]' }])
+                        await expectState(cl, true)
                     }
-                    catch (err) {
-                        rej = err
+                    else {
+                        let ids = (await rawIds(cl)).filter((id) => id !== 'good')
+                        assert.strictEqual(ids.length, 1)
+                        assert.ok(typeof ids[0] === 'string' && ids[0].length > 0)
                     }
-                    assert.ok(rej instanceof Error)
-                    assert.strictEqual(msgOf(rej), TRAP)
-                    assert.strictEqual(nType(evs, 'error', e.api), 1)
-                    await expectState(cl, true)
                     await dropCl(cl)
                 })
             }
@@ -1489,13 +1492,13 @@ describe('readable', function() {
         })
 
         for (let e of ENTRIES) {
-            it(`${e.api}: isUnreadable(data) is called only when hasRows (iseobj/isearr) returned false, before any copy or connection`, function() {
+            it(`${e.api}: isUnreadableData(data) is called only when hasRows returned false, before any copy or connection`, function() {
                 let body = bodyOf(e.api)
                 assert.strictEqual((body.match(/hasRows\(data\)/g) || []).length, 1)
-                assert.strictEqual((body.match(/isUnreadable\(data\)/g) || []).length, 1)
+                assert.strictEqual((body.match(/isUnreadableData\(data\)/g) || []).length, 1)
 
                 //save須待option檢核後才回傳無數據之結果(R-EMPTYOPT-01), 故判斷結果存於bRows, 探針以短路置於其後
-                let judge = e.api === 'save' ? 'if (!bRows && isUnreadable(data))' : 'if (!hasRows(data))'
+                let judge = e.api === 'save' ? 'if (!bRows && isUnreadableData(data))' : 'if (!hasRows(data))'
                 let m = body.indexOf(judge)
                 assert.ok(m >= 0, 'judge branch')
                 let blk = blockOf(body, m)
@@ -1504,7 +1507,7 @@ describe('readable', function() {
                     assert.ok(k >= 0 && k < m, 'the judge runs before the probe')
                 }
                 else {
-                    assert.ok(blk.indexOf('isUnreadable(data)') >= 0, 'probe must sit inside the false branch')
+                    assert.ok(blk.indexOf('isUnreadableData(data)') >= 0, 'probe must sit inside the false branch')
                 }
                 assert.ok(blk.indexOf(`rejectUnreadable('${e.api}', 'data')`) >= 0)
                 for (let after of ['cloneData(', 'genClient(']) {
@@ -1514,19 +1517,18 @@ describe('readable', function() {
             })
         }
 
-        it('hasRows judges with iseobj / isearr first and does not probe (chkReadable stays in isUnreadable)', function() {
-            let i = code.indexOf('function hasRows(')
-            assert.ok(i >= 0)
-            let blk = blockOf(code, i)
-            assert.ok(/^\{\s*if \(iseobj\(data\) \|\| isearr\(data\)\) \{\s*return true/.test(blk))
-            assert.ok(!/chkReadable|isUnreadable/.test(blk))
+        it('hasRows comes from hasRows.mjs, which does not probe (chkReadable stays in isUnreadable)', function() {
+            assert.ok(/import hasRows, \{ isRow \} from '\.\/hasRows\.mjs'/.test(code))
+            assert.ok(!/function (hasRows|isRow)\(|let (hasRows|isRow) =/.test(code))
+            assert.ok(!/chkReadable|isUnreadable/.test(fs.readFileSync('./src/hasRows.mjs', 'utf8')))
         })
 
-        it('isUnreadable probes the own keys (only for [object Object], where iseobj reads them) and the first element (the superset of iseobj / isearr reads)', function() {
+        it('isUnreadable probes the own keys (only for [object Object]) and the first element; isUnreadableData adds what hasRows reads of an object with a tag of its own', function() {
             let i = code.indexOf('function isUnreadable(')
             assert.ok(i >= 0)
             let blk = blockOf(code, i)
-            assert.ok(/chkReadable\(data, \{ ownKeys: isobj\(data\), elements: 'first' \}\)/.test(blk))
+            assert.ok(/chkReadable\(v, \{ ownKeys: isobj\(v\), elements: 'first' \}\)/.test(blk))
+            assert.ok(/isUnreadable\(v\)[^]*isRow\(/.test(blockOf(code, code.indexOf('function isUnreadableData('))))
             //陣列[0]由chkReadable直接讀取(含存取器, 同isearr), 本套件不自讀
             assert.ok(!/Reflect/.test(blk))
         })

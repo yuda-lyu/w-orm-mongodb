@@ -180,15 +180,14 @@ describe('unit-insertatomic', function() {
                 assert.equal(f.rows(N).length, 2)
             })
 
-            it('the data argument of the change event keeps every input row with _id and its own fields', async function() {
+            it('the data argument of the change event keeps every input row with its own fields and without _id', async function() {
                 let { w } = await mk({ rs })
                 let got = null
                 w.on('change', (mode, data) => {
                     got = data
                 })
                 await w.insert([{ id: 'a', v: 1 }, { id: 'a', v: 2 }, { id: 'b', v: 3 }])
-                assert.deepEqual(got.map((v) => [Object.keys(v).sort().join(), v.id, v.v]), [['_id,id,v', 'a', 1], ['_id,id,v', 'a', 2], ['_id,id,v', 'b', 3]])
-                assert.equal(new Set(got.map((v) => String(v._id))).size, 3)
+                assert.deepEqual(got.map((v) => [Object.keys(v).sort().join(), v.id, v.v]), [['id,v', 'a', 1], ['id,v', 'a', 2], ['id,v', 'b', 3]])
             })
 
         })

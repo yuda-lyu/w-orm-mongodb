@@ -461,18 +461,26 @@ describe('逐筆err與其他站點之遮罩(S2、S3、S4)', function() {
         })
     }
 
-    //複製之後才讀取之外來值(原型上之存取器, 複製保留原型): 不在A3範圍, 仍為外來錯誤之診斷出口, 於批次catch經outErr遮罩(S1), 轉出之訊息遮罩憑證
+    //原型上之存取器不執行(R-OWNDATA-01), 故其所拋之外來值無從轉出: 寫入者視為未帶id而補主鍵, del為該筆ok為0(固定詞彙)
     for (let name of ['insert', 'insertBulk', 'save', 'del']) {
-        it(`S4 ${name}: 複製之後讀取原型上之存取器所拋之外來值(不在A3範圍)仍經遮罩`, async function() {
+        it(`S4 ${name}: 原型上之存取器不執行, 沒有外來值可轉出`, async function() {
             let { w } = build({}, { url: URLX })
+            let n = 0
             let data = Object.create({
                 get id() {
+                    n++
                     throw foreign()
                 }
             }, { x: { value: 1, enumerable: true } })
             let r = await run(w, (w) => w[name](data))
-            assert.ok(r.has, name)
-            assert.strictEqual(r.rej.message, 'auth failed *** ***', name)
+            assert.strictEqual(n, 0, name)
+            assert.ok(!r.has, name)
+            if (name === 'del') {
+                assert.deepStrictEqual(r.res, [{ n: 0, nDeleted: 0, ok: 0, err: 'invalid id: not a string at [data[0].id]' }])
+            }
+            else {
+                assert.deepStrictEqual(r.evs, [], name)
+            }
         })
     }
 
@@ -516,9 +524,9 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
     let src = fs.readFileSync('./src/WOrmMongodb.mjs', 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, ''))
     let code = src.join('\n')
 
-    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs、複製用之cloneRows.mjs與檢核儲存位置之chkStoreOpt.mjs', function() {
+    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs、複製用之cloneRows.mjs與copyRows.mjs、判定列之hasRows.mjs與檢核儲存位置之chkStoreOpt.mjs', function() {
         assert.ok(!fs.existsSync('./src/getDiag.mjs'))
-        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'chkStoreOpt.mjs', 'cloneRows.mjs'])
+        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'chkStoreOpt.mjs', 'cloneRows.mjs', 'copyRows.mjs', 'hasRows.mjs'])
         assert.ok(/import getDiag from 'wsemi\/src\/getDiag\.mjs'/.test(code))
         assert.ok(/import getDiagSecrets from 'wsemi\/src\/getDiagSecrets\.mjs'/.test(code))
         assert.ok(!/maskErr|maskText|cpMask|getBriefErr|getOptLog|getSecrets/.test(code), '殘留自寫之遮罩識別字')
@@ -547,9 +555,11 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         assert.strictEqual((code.match(/client\.close\(\)/g) || []).length, 1)
     })
 
-    it('複製使用端輸入一律cloneData(4處: insert、insertBulk、save、del), cloneData經cloneRows.mjs複製(位元組值不共用記憶體), 無裸cloneDeep(data), 僅emitChange內1處複製結果', function() {
-        assert.strictEqual((code.match(/data = cloneData\(data\)/g) || []).length, 4)
-        assert.strictEqual((code.match(/cloneRows\(data\)/g) || []).length, 1)
+    it('複製使用端輸入一律cloneData(4處: insert、insertBulk、save、del; 寫入之3處並把無效之Date改為null), cloneData經copyRows.mjs複製(位元組值不共用記憶體, 遮蔽原型上之存取器), 無裸cloneDeep(data), 僅emitChange內1處複製結果', function() {
+        assert.strictEqual((code.match(/data = cloneData\(data, true\)/g) || []).length, 3)
+        assert.strictEqual((code.match(/data = cloneData\(data\)/g) || []).length, 1)
+        assert.strictEqual((code.match(/copyRows\(data, bNullDate\)/g) || []).length, 1)
+        assert.strictEqual((code.match(/copyRows\(|cloneRows\(/g) || []).length, 1)
         assert.strictEqual((code.match(/cloneDeep\(res\)/g) || []).length, 1)
         assert.strictEqual((code.match(/cloneDeep\(/g) || []).length, 1)
         //A3: cloneData於複製失敗回傳null(不轉出外來值), 4處呼叫端皆以rejectUnreadable走與頂層不可讀相同之通道
@@ -561,8 +571,8 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
         assert.strictEqual((code.match(/find = cvFind\(find\)/g) || []).length, 4)
     })
 
-    it('本套件自身之固定詞彙錯誤以ownErr建立(procPk、procDocs、insertGfs兩處、undoAndThrow共5處), 除建構期檢核外無裸new Error', function() {
-        assert.strictEqual((code.match(/throw ownErr\(/g) || []).length, 5)
+    it('本套件自身之固定詞彙錯誤以ownErr建立(procPk、assertRows、procDocs、insertGfs兩處、undoAndThrow共6處), 除建構期檢核外無裸new Error', function() {
+        assert.strictEqual((code.match(/throw ownErr\(/g) || []).length, 6)
         //cause只於undoAndThrow給予, 且須先經outErr遮除憑證
         assert.strictEqual((code.match(/, outErr\(errIns\)\)/g) || []).length, 1)
         let raws = [...code.matchAll(/new Error\(/g)].length
