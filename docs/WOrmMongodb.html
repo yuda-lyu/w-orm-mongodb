@@ -92,7 +92,7 @@ insert、insertBulk、insertGfs整批reject且不寫入任何一筆；save、del
 錯誤訊息為固定詞彙、不回顯值，如invalid id: string contains lone surrogate at [data[1].id]、invalid data: string contains lone surrogate at [data[1].meta.tags[0]]。
 詳見README之字串良構檢核。</p>
 <p>資料之形狀(R-ROWSHAPE-01，w-orm系列一致)：是否為陣列只看Array.isArray；insert、insertBulk、save之陣列內有不是物件之元素(null、數字、字串、陣列、函數、Date、Map等)者整批reject且不連線，
-訊息為invalid data[k]: must be an object(k為索引最小者)，先於主鍵之檢核，與opt.autoGenPk無關；del與delGfs為該筆ok為0。類別實例與帶自訂Symbol.toStringTag之物件，有自有可列舉之欄位者即為一列。
+訊息為invalid data[k]: must be an object(k為索引最小者)，先於主鍵之檢核，與opt.autoGenPk無關；del與delGfs為該筆ok為0。類別實例與帶自訂Symbol.toStringTag之物件，有自有可列舉之欄位者即為一列；Date、Map、Blob、URL等內建型別與其子類別之實例，不論有無欄位皆不是一列。
 陣列只有1筆而該筆為null、undefined、空字串、NaN或空陣列者視為無數據，不在此列。
 帶可呼叫之toBSON者(自有或繼承)不收(R-ROWOBJ-01)，因其寫入之內容為toBSON之回傳值而不是本套件所檢核之欄位；insert與insertBulk整批reject且不連線，save該筆ok為0，訊息為invalid data: not an object at [data[k]]。</p>
 <p>只存自有可列舉之欄位(R-OWNDATA-01，w-orm系列一致)：原型上之存取器不執行亦不寫入，檢核通過之值即寫入之值；自有之存取器存入其回傳之值。</p>
@@ -115,11 +115,11 @@ opt給了而不是物件者(字串、陣列、Map、函數等)為invalid opt: mu
 insert、insertBulk、save、del、insertGfs、delGfs之data不可讀者整批reject(error事件於reject前恰發一次，不連線、不寫入、不刪除)，訊息為固定詞彙invalid data: must be a readable value，
 不含原例外文字、不回顯值；insert之option與option.returnList、save之option與option.autoInsert不可讀者亦同(invalid option: must be a readable value、invalid option.returnList: …、invalid option.autoInsert: …)；
 selectByPk、selectByPkGfs之pk不可讀者整批reject(invalid pk: must be a readable value，error事件於reject前恰發一次，不連線)；
-insertGfs之u8a不可讀者(含緩衝區已分離者)訊息為invalid data[k].u8a: must be a readable value；建構時opt、opt.autoGenPk、opt.url、opt.db、opt.cl不可讀者同步throw(invalid opt: …、invalid opt.&lt;名&gt;: must be a readable value)。
+insertGfs之u8a不可讀者(含緩衝區已分離，或縮小至容不下該值者)訊息為invalid data[k].u8a: must be a readable value；建構時opt、opt.autoGenPk、opt.url、opt.db、opt.cl不可讀者同步throw(invalid opt: …、invalid opt.&lt;名&gt;: must be a readable value)。
 容器可讀而其成員為拋錯之存取器者(opt.url、opt.db、opt.cl、opt.autoGenPk、option.returnList、option.autoInsert、長度為1之陣列data而[0]為存取器)於讀取處之try內捕捉，同樣轉為上列固定詞彙，不含存取器所拋之原例外文字(該文字由呼叫端之物件決定，可能含機敏字串)；
 容器本身不可讀者(option、opt為已撤銷之Proxy等)以容器名(invalid option: …、invalid opt: …)。
 資料內部之巢狀不可讀值(如id、欄位、陣列其後之元素、u8a為已撤銷之Proxy或拋錯之存取器，於複製處拋錯者)與頂層不可讀走同一通道：整批reject固定詞彙invalid data: must be a readable value，error事件恰一次(數據參數null)，不補值、不連線、不寫入、不刪除；
-複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(緩衝區已分離之位元組、原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
+複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(內容不能讀取之位元組值、原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
 insertGfs、delGfs之id為不可讀之值者(非自有存取器，如已撤銷之Proxy)亦同(不再為invalid id: not a string)。
 入口階段之不可讀拒絕之error事件，數據參數一律為null；其後之整批拒絕與逐筆失敗之數據參數不變。
 可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設；opt、opt.url、opt.db、opt.cl者見上方決定儲存位置之設定。
@@ -702,7 +702,7 @@ opt.connectTimeoutMs不宜低於1000：斷線後驅動至少隔500毫秒才重�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2100">line 2100</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2118">line 2118</a>
     </li></ul></dd>
     
 
@@ -881,7 +881,7 @@ null僅可用於欄位等值、$eq、$ne。白名單外之運算子($not $nor $r
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2277">line 2277</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2295">line 2295</a>
     </li></ul></dd>
     
 
@@ -1076,7 +1076,7 @@ null僅可用於欄位等值、$eq、$ne。白名單外之運算子($not $nor $r
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2890">line 2890</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2918">line 2918</a>
     </li></ul></dd>
     
 
@@ -1261,7 +1261,7 @@ null僅可用於欄位等值、$eq、$ne。白名單外之運算子($not $nor $r
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2694">line 2694</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2717">line 2717</a>
     </li></ul></dd>
     
 
@@ -1446,7 +1446,7 @@ autoGenPk為true補新主鍵(自有可列舉之資料屬性，遮蔽原型上之
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1433">line 1433</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1451">line 1451</a>
     </li></ul></dd>
     
 
@@ -1749,7 +1749,7 @@ standalone無交易可用而以補償動作達成，補償亦失敗者reject之�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1695">line 1695</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1713">line 1713</a>
     </li></ul></dd>
     
 
@@ -1917,7 +1917,7 @@ autoGenPk為true補新主鍵(自有可列舉之資料屬性，遮蔽原型上之
 註: 主鍵id含孤立代理字元或NUL者於連線與寫入之前整批reject且同批皆不寫入(訊息invalid id: 原因 at [data[k].id]，不回顯值)；
 本函數僅寫入id(檔名)與u8a(位元組)，其餘欄位不寫入故不檢核
 註: data(資料容器)為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value，error事件恰一次)，可讀而型別不符者視為無數據；
-u8a不可讀者(值為已撤銷之Proxy、緩衝區已分離之Uint8Array等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
+u8a不可讀者(值為已撤銷之Proxy、內容不能讀取之Uint8Array等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
 本函數不深拷貝，複製處為陣列元素之讀取與展開(展開會執行元素自有可列舉之存取器，含id、u8a以外之欄位；其餘只讀id與u8a之值，其餘欄位之值不讀取不檢核)：元素或id、u8a欄於此拋錯者(已撤銷之Proxy元素、ownKeys陷阱拋錯之元素、拋錯之存取器等)，
 以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，皆整批reject固定詞彙invalid data: must be a readable value(error事件恰一次，數據參數null，不連線、不寫入，先於逐筆檢核)；
 不可讀拒絕之error事件數據參數一律為null，其後之拒絕(invalid id、invalid data[k].u8a)之數據參數不變</p></li></ul></dd>
@@ -1926,7 +1926,7 @@ u8a不可讀者(值為已撤銷之Proxy、緩衝區已分離之Uint8Array等)訊
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2365">line 2365</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2383">line 2383</a>
     </li></ul></dd>
     
 
@@ -2107,7 +2107,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1967">line 1967</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1985">line 1985</a>
     </li></ul></dd>
     
 
@@ -2401,7 +2401,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1126">line 1126</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1144">line 1144</a>
     </li></ul></dd>
     
 
@@ -2585,7 +2585,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1198">line 1198</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line1216">line 1216</a>
     </li></ul></dd>
     
 
@@ -2747,7 +2747,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2528">line 2528</a>
+        <a href="WOrmMongodb.mjs.html">WOrmMongodb.mjs</a>, <a href="WOrmMongodb.mjs.html#line2551">line 2551</a>
     </li></ul></dd>
     
 
@@ -2904,7 +2904,7 @@ error事件於reject前恰發一次(數據參數為null)；可讀而型別不符
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 09:27:06 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 02:04:02 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

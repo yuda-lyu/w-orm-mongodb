@@ -75,7 +75,7 @@
 | 站點 | 取值 | 處置 |
 |---|---|---|
 | `procPk` ← `procDocs`(`insert`、`insertBulk` 共用)、`save`、`insertGfs`(3 個呼叫點) | `v.id` → `isOwnPk` | 已套(`setPk` 補值);`insertGfs` 之 `{ ...v }` 展開使繼承值不可見,`procPk` 為縱深 |
-| `getDelPk` ← `del`(複製後之複本)、`delGfs`(原物件) | `get(v,'id')` → `isOwnPk` | 已套 |
+| `getDelPk` ← `del`(複製後之複本)、`delGfs`(原物件) | `isOwnPk` → `v.id`,其餘 `peek(v, 'id')`;`Proxy` 先讀 `v.id` 再 `isOwnPk` | 已套 |
 | `chkDoc`/`chkPk(v.id)`、`saveOne` 之 `{ id: v.id }`、`_uploadGfs(v.id)` | 作用於 `procPk` 之後之複本(`id` 已為自有) | 不適用(下游) |
 | `selectByPk`、`selectByPkGfs`、`select`/`delAll`/`delAllGfs`(條件) | 純量 `pk`/條件白名單 | 不適用 |
 
@@ -92,9 +92,11 @@
 
 **盤點指令**
 
-- `Grep "propertyIsEnumerable" src/WOrmMongodb.mjs` → 恆為 1 處(`isOwnPk`);`Grep "isOwnPk\(" src/WOrmMongodb.mjs` → 1 處定義 + 3 處呼叫(`setPk`、`procPk`、`getDelPk`)。
-- `Grep "getDelPk\(" src/WOrmMongodb.mjs` → 1 處定義 + 2 處呼叫(`del`、`delGfs`);`Grep "get\(v, 'id'\)" src/WOrmMongodb.mjs` → 僅 `getDelPk` 內 1 處(呼叫端不得內聯另一份取值)。
-- `Grep "procPk\(" src/WOrmMongodb.mjs` → 1 處定義 + 3 處呼叫(同 R-PKGIVEN-01);`Grep "\.id = " src/WOrmMongodb.mjs` → 僅 `setPk` 內 1 處賦值(補值不得以賦值,見規則句 1)。
+(2026-12-30 實跑,註解內之命中不計)
+
+- `Grep "propertyIsEnumerable" src/WOrmMongodb.mjs` → 恆為 1 處(`isOwnPk`);`Grep "isOwnPk\(" src/WOrmMongodb.mjs` → 1 處定義 + 3 處呼叫(`getDelPk` 2、`procPk` 1)。
+- `Grep "getDelPk\(" src/WOrmMongodb.mjs` → 1 處定義 + 2 處呼叫(`del`、`delGfs`);`Grep "get\(v, 'id'\)" src/WOrmMongodb.mjs` → 0 處;`Grep "peek\(v, 'id'\)" src/WOrmMongodb.mjs` → 僅 `getDelPk` 內 1 處(呼叫端不得內聯另一份取值)。
+- `Grep "procPk\(" src/WOrmMongodb.mjs` → 1 處定義 + 3 處呼叫(同 R-PKGIVEN-01);`Grep "\.id = " src/WOrmMongodb.mjs` → 0 處(補值不得以賦值,見規則句 1);`Grep "Object\.defineProperty\(v, 'id'" src/WOrmMongodb.mjs` → 僅 `setPk` 內 1 處。
 
 **對應測試**(單檔:`npx mocha --no-parallel test/api-pk-own.test.mjs --timeout 180000`,約 1.5 分鐘,自建 docker 容器 `worm-test-mongodb-pkown`,環境變數 `WORM_PKOWN_CT` 可覆寫容器名):`test/api-pk-own.test.mjs` 408 案——入口 6(`insert`、`insertBulk`、`save`、`insertGfs`、`del`、`delGfs`)× 形狀 15(繼承字串/數字/物件/空字串、類別 getter〔字串、數字〕、frozen 原型、自有不可列舉〔無繼承、下有繼承字串〕、無 `id` 鍵、無原型且無 `id`;對照:自有可列舉、自有遮蔽繼承、自有欄位名為 `propertyIsEnumerable`/`hasOwnProperty`、無原型之自有 `id`)× seed 2(`same`:與繼承值同值之既有列〔字串 `a9`、字串 `123`、文件另有數字 `123`〕、`other`)× `autoGenPk` 2 = 360 案;`change` 事件資料之新 `id` 為自有可列舉可寫可設定之資料屬性 20 案;批次(逐筆各自判定、同批兩筆繼承不撞鍵、最小索引、同批之有效 `del`)、單一物件輸入、鍵全在原型上之單一物件(`iseobj` 早退之既有契約)、S2(`delGfs` 之 `Proxy` 陷阱記錄:未帶/無效值不查描述子、有效字串查一次、`get` 虛擬值與原型繼承值不刪;自有存取器僅讀一次;`null`/原始值列之既有訊息;`insert([{…}, null])`、`insert([5])` 原為原生錯誤,2026-12-24 起為 R-ROWOBJ-01 之固定詞彙)、`selectByPk`/`selectByPkGfs`(純量)、非主鍵欄之繼承欄位。修前(`git archive HEAD src`)408 案 142 紅/266 綠(綠者為自有 id 對照、繼承數字/物件之 `del`/`delGfs`、`insertGfs` 全部、`null`/原始值列之既有訊息等),修後 408 綠。
 

@@ -105,12 +105,12 @@
 - **規則句**
   1. **未給**:`opt` 與三鍵為 `undefined`、`null` 者取預設(`mongodb://127.0.0.1:27017`、`worm`、`test`)。
   2. **三鍵無效**:給了而不是有內容之字串者(空字串、數字、布林、包裝物件、物件、陣列、函數等)拋 `invalid opt.<鍵>: must be a non-empty string`。只有空白之字串照收。
-  3. **`opt` 無效**:給了而不是物件者拋 `invalid opt: must be an object`。類別實例、無原型物件、模組命名空間、自訂標籤之物件與 `Proxy` 照收,繼承之鍵照讀;陣列、函數、`Map`、`Date`、包裝物件等內建型別不收。
+  3. **`opt` 無效**:給了而不是物件者拋 `invalid opt: must be an object`。類別實例、無原型物件、模組命名空間、自訂標籤之物件與 `Proxy` 照收,繼承之鍵照讀;陣列、函數、`Map`、`Date`、包裝物件、`Blob`、`File` 等不收,以 `src/hasRows.mjs` 之 `isBuiltin` 判定,不看標籤。
   4. **時機與訊息**:建構時同步拋 `Error`,先於建立 `MongoClient` 與任何連線;固定詞彙,不回顯輸入值。不可讀者(R-READABLE-01)、含孤立代理者(R-ORMSTR-01)之訊息不變。
-  5. **每鍵只讀一次**:`readKey` 讀得之值即檢核之值與使用之值。`opt` 之 `Symbol.toStringTag` 由 `chkOpt` 讀一次以判定是否為物件,先於各鍵;可讀性探針不讀有效之 `opt`(`api-readable` S5)。
+  5. **每鍵只讀一次**:`readKey` 讀得之值即檢核之值與使用之值。`chkOpt` 不讀 `opt` 之 `Symbol.toStringTag`,可讀性探針不讀有效之 `opt`(`api-readable` S5)。
   6. **不套以點結尾之規則**(T14〈不同之名稱不得落到同一處〉):三鍵為連線字串、資料庫名與資料表名,不組成檔案路徑。`getLoc` 之第 4 引數給 `() => null`。
   7. **不適用**:`autoGenPk`、逾時二項、`logDetail`、`funLog` 等不決定儲存位置之鍵,可讀而型別不符者仍忽略並用預設。
   8. **不可並用之資料表名稱**(只載明,不檢):GridFS 函數之檔案存於 `<cl>.files` 與 `<cl>.chunks`,故同一資料庫內不可同時使用 `cl: 'a'` 之檔案儲存與 `cl: 'a.files'`、`cl: 'a.chunks'` 之一般資料表。既有資料可能已用此類名稱,故不拒絕;載於 README〈Example for GridFS〉與 JSDoc `opt.cl`。
-- **單一擁有者**:`src/chkStoreOpt.mjs` 之 `chkOpt`、`getLoc`,與測試案例表 `test/tools/storeOptCases.mjs` 於 w-orm-lmdb、w-orm-level、w-orm-lowdb、w-orm-mongodb、w-orm-postgresql、w-orm-reladb 檔名與內容相同,改其一須各套件同步。
-- **盤點指令**:①Grep `src/WOrmMongodb.mjs` 搜 `chkOpt\(|getLoc\(`,預期 `chkOpt(` 1 處且先於各鍵之讀取,`getLoc(` 3 處;②共用之二檔與他套件以 `sha1sum` 比對相同。
+- **單一擁有者**:`src/chkStoreOpt.mjs` 之 `chkOpt`、`getLoc`,與測試案例表 `test/tools/storeOptCases.mjs` 於 w-orm 系列各套件逐位元組相同(統一規格 T15),改其一須各套件同步。
+- **盤點指令**:①Grep `src/WOrmMongodb.mjs` 搜 `chkOpt\(|getLoc\(`,預期 `chkOpt(` 1 處且先於各鍵之讀取,`getLoc(` 3 處;②共用之檔之比對見統一規格 T15.1。
 - **測試**:`unit-storeopt`(120 案:三鍵 × 無效值 15 種、`opt` 35 種、`null`、未給、照收之 `opt` 形式、名稱 24 種、每鍵讀取次數、多鍵次序;每一拒絕案同時斷言沒有建立 `MongoClient`、沒有連線),修前紅 81 案,其餘 39 案為前後皆綠之對照;`unit-ctoropt`、`api-readable` 之相關案依本規則改寫。

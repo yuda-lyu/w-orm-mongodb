@@ -248,6 +248,17 @@ test()
 
 ## 破壞性變更
 
+### 內建型別之值不是一列、內容不能讀取之位元組值拒收(晚於1.2.93，`w-orm-*`系列一致)
+
+函數之名稱、引數、回傳形狀與事件之名稱、引數皆不變。不保留舊行為，亦不提供相容選項：
+
+| 項目 | 原行為(Before) | 現行為(Now) | 呼叫端須做之事(What to do) |
+|---|---|---|---|
+| `Blob`、`File`、`URL`、`Headers`、`AbortSignal`等內建型別之值與其子類別之實例，掛有欄位者；以內建類別之原型為原型之物件(`Object.create(Map.prototype)`、以函數寫成之`Error`子類別) | 存入其自有欄位 | 不是一列：在陣列內者`insert`、`insertBulk`、`save`整批`reject`(`invalid data[<k>]: must be an object`)，單獨給予者視為無數據，`del`不刪除 | 先取出欄位，如`insert({ ...v })`。自訂類別，含繼承`EventTarget`者，不受影響 |
+| 位元組值所用之`ArrayBuffer`已縮小(`resize`)而容不下該值 | 存為0個位元組 | 整批`reject`：`invalid data: must be a readable value` | 縮小前先取得複本 |
+| `insertGfs`之`u8a`為上列之值 | 存成空檔 | 連線前整批`reject`：`invalid data[<k>].u8a: must be a readable value` | 同上 |
+| `opt`為`Blob`、`File`、`DOMException`等內建型別之值 | 照讀其上之`url`等 | 建構時`throw`：`invalid opt: must be an object` | 給一般物件 |
+
 ### 批次內不是物件之元素整批拒收、無效`Date`存為`null`、事件資料不含`_id`、每個訂閱函數皆被呼叫、原型上之存取器不執行(晚於1.2.92)
 
 函數之名稱、引數、回傳形狀與事件之名稱、引數皆不變。不保留舊行為，亦不提供相容選項：
@@ -727,16 +738,16 @@ await woOff.insert({ name: 'peter' })                 // => reject: invalid data
 
 | 該筆 | 處置 |
 |---|---|
-| 不是物件：`null`、數字、字串、陣列、函數、`Date`、`Map`等 | 三個函數皆整批`reject`，訊息為`invalid data[<k>]: must be an object`，先於主鍵之檢核，與`autoGenPk`無關；`error`事件一次 |
+| 不是物件：`null`、數字、字串、陣列、函數，及`Date`、`Map`、`Blob`、`URL`等內建型別之值與其子類別之實例(不論有無欄位) | 三個函數皆整批`reject`，訊息為`invalid data[<k>]: must be an object`，先於主鍵之檢核，與`autoGenPk`無關；`error`事件一次 |
 | 帶可呼叫之`toBSON`(自有或繼承)，其存入者為`toBSON`之回傳值而不是本套件所檢核之欄位 | `insert`、`insertBulk`整批`reject`，`save`該筆`ok: 0`附`err`而同批其他筆照常，訊息為`invalid data: not an object at [data[<k>]]` |
 
 - `del`對不是物件之元素為該筆`ok: 0`附`err`；`delGfs`只看元素自有之`id`，沒有者亦同。
 - 是否為陣列只看`Array.isArray`。沒有`toBSON`之類別實例，與帶自訂`Symbol.toStringTag`而有自有可列舉欄位之物件，皆為一列。
 - **只存自有可列舉之欄位**：原型上之存取器不執行亦不寫入，檢核通過之值即寫入之值。
-- 只管各筆本身，欄位之值不受限。
+- 只管各筆本身，欄位之值不受限；惟內容不能讀取之位元組值(記憶體已被轉移，或縮小至容不下該值)使整批`reject`，訊息為`invalid data: must be a readable value`。
 - **無效之`Date`存為`null`**(如`new Date('abc')`)，巢狀物件與陣列元素內者同；讀回即為`null`。條件(find)內之無效`Date`則`reject`。
 - 函數返回後即可改動所傳入之資料、條件、主鍵與選項，不影響該次操作；惟`insertGfs`之`u8a`不另行複製，須待其完成。
-- `data`本身既不是陣列也不是物件者(如直接傳入一個`Map`)視為無數據，不在此列；陣列只有1筆而該筆為`null`、`undefined`、空字串、`NaN`或空陣列者亦同，回無數據之結果而不拒收。
+- `data`本身既不是陣列也不是物件者(含直接傳入一個`Map`、`Blob`等內建型別之值)視為無數據，不在此列；陣列只有1筆而該筆為`null`、`undefined`、空字串、`NaN`或空陣列者亦同，回無數據之結果而不拒收。
 - 陣列之每個元素各為一列。同一物件於一批內出現多次而未帶`id`者，各自補`id`而為多列；其中一列同時為另一列之欄值者，該欄值不受影響。
 - `[{}]`為一列沒有主鍵之資料，與較長陣列內之`{}`同樣處置：`autoGenPk`為`true`時補`id`後寫入，為`false`時整批`reject`；`insertGfs`因沒有`u8a`而`reject`，`del`、`delGfs`該筆`ok: 0`。不在陣列內之`{}`為無數據。
 - 欄值為`undefined`者視為未給，不存入該鍵，讀回之列沒有該鍵；巢狀物件與`Map`內者同，陣列內之`undefined`存為`null`以保留位置。`save`既有之列則保留庫內之值(見〈Return values〉)。

@@ -2,13 +2,13 @@ import assert from 'assert/strict'
 import vm from 'vm'
 import mongodb from 'mongodb'
 import WOrm from '../src/WOrmMongodb.mjs'
-import copyRows, { chkRows, hideAccessors, peek } from '../src/copyRows.mjs'
-import cloneRows from '../src/cloneRows.mjs'
+import copyRows, { chkRows, peek } from '../src/copyRows.mjs'
 import fakeMongod from './tools/fakeMongod.mjs'
 
 
 //rulebook R-OWNDATA-01: 複製後之檢核與寫入不執行繼承而來之存取器, 檢核通過之值即寫入之值
-//rulebook R-ROWUNIT-01: 位元組值為獨立之複本; 他領域(vm)之內建值, 結果與本領域者相同; 緩衝區已分離者整批拒絕
+//rulebook R-ROWUNIT-01: 位元組值為獨立之複本; 他領域(vm)之內建值, 結果與本領域者相同; 不能讀取者整批拒絕
+//  遮蔽與位元組值複製本身之行為由unit-hideaccessors、unit-copybytes驗之, 本檔驗其接線
 //rulebook R-BADDATE-01: insert、insertBulk、save之資料內無效之Date存為null
 //  以真實驅動連假mongod(test/tools/fakeMongod.mjs), 不需docker
 
@@ -35,12 +35,42 @@ let withGetter = (o, k, effect, enumerable = true) => {
     return cnt
 }
 
-//detached, 於緩衝區上建立C(預設Uint8Array)後將緩衝區轉移
+//UNREADS, 內容不能讀取之位元組值: 緩衝區已分離者, 縮小至容不下該檢視者, 與自帶可讀之buffer屬性者
 let detached = (C = Uint8Array) => {
-    let b = new ArrayBuffer(3)
+    let b = new ArrayBuffer(8)
     let v = C === Buffer ? Buffer.from(b) : new C(b)
     structuredClone(b, { transfer: [b] })
     return v
+}
+let shrunk = (C) => {
+    let b = new ArrayBuffer(8, { maxByteLength: 8 })
+    let v = C === Buffer ? Buffer.from(b, 4, 4) : new C(b, 4, 1)
+    b.resize(2)
+    return v
+}
+let UNREADS = {
+    'a detached Uint8Array': () => detached(),
+    'a detached Buffer': () => detached(Buffer),
+    'a detached DataView': () => detached(DataView),
+    'a detached ArrayBuffer': () => detached().buffer,
+    'a detached Uint8Array with a property named buffer': () => Object.defineProperty(detached(), 'buffer', { value: new ArrayBuffer(8) }),
+    'a Uint8Array on a buffer that became too small': () => shrunk(Uint8Array),
+    'a Buffer on a buffer that became too small': () => shrunk(Buffer),
+    'a Float32Array on a buffer that became too small': () => shrunk(Float32Array),
+    'a DataView on a buffer that became too small': () => shrunk(DataView),
+}
+
+//lateProxy, 複製時於原物件讀取原型鏈而不受影響, 複製之後才讀取者即拋錯之Proxy陷阱; o為原物件, 複製時另以set、add、forEach與索引鍵寫入複本
+let lateProxy = (up, o) => {
+    let trap = () => {
+        throw new Error('LATE')
+    }
+    return new Proxy(up, {
+        get: (t, k, r) => (r === o || ['set', 'add', 'forEach', 'constructor'].includes(k) || /^\d+$/.test(String(k)) ? Reflect.get(t, k, r === o ? o : r) : trap()),
+        ownKeys: trap,
+        getOwnPropertyDescriptor: trap,
+        getPrototypeOf: trap,
+    })
 }
 
 
@@ -290,7 +320,7 @@ describe('unit-copyrows', function() {
             assert.deepEqual([Object.keys(v), v.flip, cnt.n], [['id', 'v'], undefined, 0])
         })
 
-        it('hideAccessors: hides by own non-enumerable data properties only; the own fields and the prototype stay; what is not copied is left alone', function() {
+        it('copyRows: hides by own non-enumerable data properties only; the own fields and the prototype stay; what is not copied is left alone', function() {
             let row = { a: 1 }
             withGetter(row, 'flip', () => 5)
             let r = copyRows(row)
@@ -303,22 +333,11 @@ describe('unit-copyrows', function() {
 
             //存取器之上層有資料屬性者, 取其值
             let up = Object.create(Object.create({ toBSON: 7 }, { toBSON: { get: () => 5 } }))
-            assert.equal(hideAccessors([up])[0].toBSON, 7)
-
-            //自有同名者不遮蔽
-            let own = Object.defineProperty(Object.create(Object.create({}, { k: { get: () => 5, enumerable: true } })), 'k', { value: 1 })
-            hideAccessors([own])
-            assert.equal(own.k, 1)
-
-            //原型鏈近處之資料屬性已遮住遠處之存取器者, 不增加屬性
-            let near = Object.create(Object.create(Object.create({}, { k: { get: () => 5, enumerable: true } }), { k: { value: 1 } }))
-            hideAccessors([near])
-            assert.deepEqual([near.k, Reflect.ownKeys(near)], [1, []])
+            assert.equal(copyRows([up])[0].toBSON, 7)
 
             //名為id之不可列舉存取器: 只於列遮蔽, 巢狀值(如ObjectId)不動
             let mkId = () => Object.create(Object.create({}, { id: { get: () => 5 } }))
-            let v = Object.assign(mkId(), { sub: mkId() })
-            hideAccessors([v])
+            let v = copyRows([Object.assign(mkId(), { sub: mkId() })])[0]
             assert.deepEqual([v.id, v.sub.id], [undefined, 5])
 
             let e = Object.setPrototypeOf(new Error('e'), Object.create(Error.prototype, { flip: { get: () => 5, enumerable: true } }))
@@ -331,33 +350,50 @@ describe('unit-copyrows', function() {
 
             //id為物件者(其後拒收)亦走訪
             let g = { id: Object.create(Object.create({}, { flip: { get: () => 5, enumerable: true } })) }
-            assert.equal(hideAccessors([g])[0].id.flip, undefined)
+            assert.equal(copyRows([g])[0].id.flip, undefined)
 
-            //循環與共用參照
+            //循環參照
             let c = { a: 1 }
             withGetter(c, 'flip', () => 5)
             c.self = c
             assert.equal(copyRows([c])[0].self.flip, undefined)
         })
 
-        it('hideAccessors: an object that is shared is walked once', function() {
-            let n = 0
-            let v = new Proxy({ a: 1 }, {
-                ownKeys(t) {
-                    n++
-                    return Reflect.ownKeys(t)
-                },
-            })
-            hideAccessors([v, { v }, v])
-            assert.equal(n, 1)
+        it('subclasses of an array, Map, Set, Date, ArrayBuffer and Uint8Array with a Proxy on the prototype chain: its traps do not run after the copy, what is stored is the same as for an ordinary one', async function() {
+            let MKS = {
+                'array': [() => [1, 'x'], Array],
+                'Map': [() => new Map([['k', { p: 1 }]]), Map],
+                'Set': [() => new Set([1, 'x']), Set],
+                'Date': [() => new Date(1e12), Date],
+                'ArrayBuffer': [() => new Uint8Array([1, 2, 3]).buffer, ArrayBuffer],
+                'Uint8Array': [() => new Uint8Array([1, 2, 3]), Uint8Array],
+            }
+            for (let [name, [make, C]] of Object.entries(MKS)) {
+                for (let op of WRITES) {
+                    let get = async (v) => {
+                        let { f, w, evs } = await mk()
+                        await w[op]([{ id: 'a', v, l: [v] }])
+                        assert.ok(evs.every((e) => e[0] === 'change'))
+                        assert.ok(evs[0][2][0].v instanceof C)
+                        return EJSON.stringify(f.rows(N), { relaxed: false })
+                    }
+                    let v = make()
+                    class Sub extends C {}
+                    Object.setPrototypeOf(Sub.prototype, lateProxy(C.prototype, v))
+                    Object.setPrototypeOf(v, Sub.prototype)
+                    assert.equal(await get(v), await get(make()), `${name} ${op}`)
+                }
+            }
         })
 
-        it('control: hideAccessors, copyRows: a Date that is not a valid time becomes null only when asked for', function() {
-            let mk = () => [{ d: new Date(NaN) }]
-            for (let v of [hideAccessors(mk()), copyRows(mk())]) {
-                assert.ok(v[0].d instanceof Date)
-            }
-            assert.deepEqual([hideAccessors(mk(), undefined, true), copyRows(mk(), true)], [[{ d: null }], [{ d: null }]])
+        it('control: copyRows: a Date that is not a valid time becomes null only when asked for; not the id of a row, elements of a Set, nor symbol keys', function() {
+            let bad = () => new Date(NaN)
+            assert.ok(copyRows([{ d: bad() }])[0].d instanceof Date)
+            let s = Symbol('s')
+            let r = copyRows([{ id: bad(), d: bad(), [s]: bad(), o: { id: bad(), l: [bad()] }, m: new Map([['k', bad()]]), t: new Set([bad()]) }], true)[0]
+            assert.deepEqual([r.d, r.o, r.m.get('k')], [null, { id: null, l: [null] }, null])
+            assert.ok([r.id, r[s], ...r.t].every((v) => v instanceof Date))
+            assert.equal(r.t.size, 1)
         })
 
         it('peek: reads data properties along the prototype chain, never an accessor nor a Proxy on the chain', function() {
@@ -385,12 +421,19 @@ describe('unit-copyrows', function() {
             assert.ok(rs[0] !== rs[1])
         })
 
-        it('control: an arguments object among rows becomes an array, so it is still not a row', function() {
+        it('an element that is not a row stays the object that was given, its members are not read; bytes are a copy', function() {
+            let boom = { get: () => assert.fail('must not be read'), enumerable: true }
             let args = (function() {
                 return arguments // eslint-disable-line prefer-rest-params
             })(1, 'a')
-            let r = copyRows([{ id: 'a' }, args])
-            assert.deepEqual([r, chkRows(r)], [[{ id: 'a' }, [1, 'a']], 'invalid data[1]: must be an object'])
+            let vs = [new Date(NaN), new Error('e'), () => 1, [1], new Map(), args, 5, null].map((v) => (Object(v) === v ? Object.defineProperty(v, 'id', boom) : v))
+            let r = copyRows([{ id: 'a' }, ...vs], true)
+            assert.deepEqual(r.map((v, k) => k === 0 || Object.is(v, vs[k - 1])), Array(9).fill(true))
+            for (let k = 0; k < vs.length; k++) {
+                assert.equal(chkRows([{ id: 'a' }, ...r.slice(k + 1)]), 'invalid data[1]: must be an object')
+            }
+            let b = new Uint8Array([1])
+            assert.ok(copyRows([b])[0] !== b)
         })
 
         it('chkRows: null when all are rows, else the message of the smallest index', function() {
@@ -402,7 +445,7 @@ describe('unit-copyrows', function() {
     })
 
 
-    describe('values made in another context, and bytes whose buffer is detached', function() {
+    describe('values made in another context, and bytes that can not be read', function() {
 
         //VALS, 於本領域與他領域以同一程式建立之值
         let VALS = {
@@ -460,24 +503,34 @@ describe('unit-copyrows', function() {
                 assert.deepEqual([[...r.b.buffer], [...r.s.buffer], r.d, r.o, f.rows(N)[1]], [[1, 2, 3], [0, 0], new Date(0), { p: 1 }, { id: 'b' }])
             })
 
-            it(`${op}: bytes whose buffer is detached, at any depth: the whole batch rejects, one error event whose data is null, nothing is written`, async function() {
-                for (let make of [detached, () => detached().buffer, () => detached(Buffer), () => detached(DataView)]) {
-                    for (let wrap of [(v) => v, (v) => ({ p: [v] }), (v) => new Map([['k', v]])]) {
+            it(`${op}: bytes that can not be read, at any depth: the whole batch rejects, one error event whose data is null, nothing is written`, async function() {
+                for (let [name, make] of Object.entries(UNREADS)) {
+                    for (let wrap of [(v) => ({ id: 'k0', v }), (v) => ({ id: 'k0', p: [v] }), (v) => ({ id: 'k0', m: new Map([['k', v]]) }), (v) => v]) {
                         let { f, w, evs } = await mk()
-                        assert.equal(await rej(w[op]([{ id: 'a' }, { id: 'k0', v: wrap(make()) }])), MSG_DATA)
-                        assert.deepEqual([evs, f.nConn()], [[['error', op, null, MSG_DATA]], 0])
+                        assert.equal(await rej(w[op]([{ id: 'a' }, wrap(make())])), MSG_DATA, name)
+                        assert.deepEqual([evs, f.nConn()], [[['error', op, null, MSG_DATA]], 0], name)
                     }
                 }
             })
 
+            it(`control: ${op}: bytes of length 0 that can be read are stored`, async function() {
+                let { f, w } = await mk()
+                await w[op]([{ id: 'a', v: new Uint8Array(0), b: Buffer.alloc(0), r: new Uint8Array(new ArrayBuffer(0, { maxByteLength: 8 })) }])
+                let r = f.rows(N)[0]
+                assert.deepEqual([r.v, r.b, r.r].map((v) => v.length()), [0, 0, 0])
+            })
+
         }
 
-        it('del: bytes whose buffer is detached: rejects, nothing is deleted', async function() {
-            let { f, w, evs } = await mk()
-            f.seed(N, { _id: 1, id: 'a' })
-            assert.equal(await rej(w.del({ id: 'a', v: detached() })), MSG_DATA)
-            assert.deepEqual([evs, f.nConn(), f.docs(N).length], [[['error', 'del', null, MSG_DATA]], 0, 1])
-            assert.throws(() => cloneRows([{ v: detached() }]))
+        it('del: bytes that can not be read: rejects, nothing is deleted', async function() {
+            for (let [name, make] of Object.entries(UNREADS)) {
+                for (let wrap of [(v) => ({ id: 'a', v }), (v) => v]) {
+                    let { f, w, evs } = await mk()
+                    f.seed(N, { _id: 1, id: 'a' })
+                    assert.equal(await rej(w.del([{ id: 'a' }, wrap(make())])), MSG_DATA, name)
+                    assert.deepEqual([evs, f.nConn(), f.docs(N).length], [[['error', 'del', null, MSG_DATA]], 0, 1], name)
+                }
+            }
         })
 
     })

@@ -26,7 +26,7 @@
 3. 作法為逐元素各自深拷貝(`cloneData` → `src/copyRows.mjs` → `src/cloneRows.mjs`):對整個陣列只複製一次時,重複出現之物件於複本內仍為同一物件,`procPk`、`setRids` 寫入其一即改到其他.
 4. 各元素以 `[v]` 複製後取 `[0]`,不直接複製 `v`:lodash 對頂層之函數與 `Error` 回傳空物件,會使不是物件之元素被當成一列(R-ROWSHAPE-01).
 5. 是否逐元素只看 `Array.isArray`;不在陣列內之一列先放入陣列.`cloneData` 一律回傳陣列.
-6. **寫入者為呼叫當下之位元組**:`Buffer`、型別陣列、`ArrayBuffer`、`SharedArrayBuffer` 以內部槽判定,一律由 wsemi `cloneData` 複製(`src/cloneRows.mjs`),緩衝區已分離者整批拒絕(R-OWNDATA-01).不得只靠 `cloneDeep`:打包後之 `dist` 內,lodash 得見 `exports` 與 `module` 而改以 `buffer.slice()` 複製 `Buffer`,與原值共用記憶體;呼叫後才改動者會存入改後之值(2026-12-27 修正,晚於 1.2.89).直接使用 `src` 時不共用,故測試須於子行程造出打包後之條件(`test/unit-bufcopy.test.mjs`).`insertGfs` 之 `u8a` 刻意不複製(大量數據之成本),README 載明完成前不得改動.
+6. **寫入者為呼叫當下之位元組**:`Buffer`、型別陣列、`ArrayBuffer`、`SharedArrayBuffer` 以內部槽判定,一律由 wsemi `cloneData` 複製(`src/copyBytes.mjs`),內容不能讀取者整批拒絕(R-OWNDATA-01).不得只靠 `cloneDeep`:打包後之 `dist` 內,lodash 得見 `exports` 與 `module` 而改以 `buffer.slice()` 複製 `Buffer`,與原值共用記憶體;呼叫後才改動者會存入改後之值(2026-12-27 修正,晚於 1.2.89).直接使用 `src` 時不共用,故測試須於子行程造出打包後之條件(`test/unit-bufcopy.test.mjs`).`insertGfs` 之 `u8a` 刻意不複製(大量數據之成本),README 載明完成前不得改動.
 
 **盤點指令**:`cloneDeep\(` 於 `src/WOrmMongodb.mjs` 1(`emitChange`);`copyRows\(` 1(`cloneData`);`cloneData\(data, true\)` 3(`insert`、`insertBulk`、`save`,R-BADDATE-01)與 `cloneData\(data\)` 1(`del`).新增會寫入呼叫端之列之入口,須經 `cloneData` 或逐筆展開.
 

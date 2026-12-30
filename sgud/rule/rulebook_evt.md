@@ -8,14 +8,17 @@
 
 | 檔與函數 | 行為 |
 |---|---|
-| `src/hasRows.mjs` 之 `isRow(v)` | 是否為一列:一般物件、類別實例、無原型物件;是否為陣列只看 `Array.isArray`;內建型別(`Date`、`Map`、`Set`、`RegExp`、`Error`、包裝物件、位元組值、`Promise` 等)以內部槽判定而不是一列;帶自訂 `Symbol.toStringTag` 之物件須有自有可列舉之字串鍵 |
+| `src/hasRows.mjs` 之 `isRow(v)` | 是否為一列:一般物件、類別實例、無原型物件;是否為陣列只看 `Array.isArray`;內建型別(見 `isBuiltin`)不論有無欄位皆不是一列;有自有可列舉之字串鍵者不讀其標籤,沒有者須標籤為 `[object Object]` |
+| 同上之 `isBuiltin(v)` | 是否為內建型別之物件或其子類別之實例:先看內部槽(`Date`、`Map`、`Set`、`RegExp`、`Error`、包裝物件、位元組值、`Promise`、`arguments` 等),再看原型鏈上有無內建類別之原型(`Blob`、`File`、`URL` 等,不逐一列名);`EventTarget` 不計 |
 | 同上之 `hasRows(data)` | 是否有列(R-EMPTYROW-01);不可讀者回 `false`,由其後之可讀性檢核分辨 |
-| `src/copyRows.mjs` 之 `copyRows(data, bNullDate)` | 逐列各自複製,一律回傳陣列;遮蔽繼承之存取器;他領域之內建值改為本領域之原型;`bNullDate` 為真者另將無效 `Date` 改為 `null` |
+| `src/copyRows.mjs` 之 `copyRows(data, bNullDate)` | 逐列各自複製(`cloneRows`)後遮蔽(`hideAccessors`),一律回傳陣列;不是一列之元素不複製、不讀取其成員,原樣留在批次內,惟位元組值照常複製;`bNullDate` 為真者另將無效 `Date` 改為 `null` |
+| `src/hideAccessors.mjs` | 就地遮蔽複本各層繼承之存取器;原型鏈上有 `Proxy` 者與他領域之內建值改為本領域同類之原型(R-OWNDATA-01) |
+| `src/copyBytes.mjs` 之 `copyBytes(v)`、`isUnreadable(v)` | 位元組值複製為獨立之一份,內容不能讀取者拋錯;是否不能讀取(R-OWNDATA-01 規則 7) |
 | 同上之 `chkRows(rows)` | 各元素皆為一列者回 `null`,否則回索引最小者之訊息 |
 | 同上之 `peek(v, k)` | 取值而不執行存取器 |
-| `src/cloneRows.mjs` | 深層複製(R-ROWUNIT-01),位元組值以 wsemi `cloneData` 複製;給予 `origins` 者記入不複製而仍為原物件者 |
+| `src/cloneRows.mjs` | 深層複製(R-ROWUNIT-01),位元組值經 `copyBytes` 複製;`bNullDate` 為真者將無效 `Date` 改為 `null`(R-BADDATE-01);給予 `origins` 者記入不複製而仍為原物件者 |
 
-同族套件(w-orm-lmdb、w-orm-level、w-orm-lowdb、w-orm-postgresql)有相近之檔;讀取之鍵依各自之驅動而異,不逐字相同.
+`src/hasRows.mjs`、`src/copyBytes.mjs`、`src/hideAccessors.mjs`、`src/chkStoreOpt.mjs` 與其測試(`unit-hasrows`、`unit-copybytes`、`unit-hideaccessors`、`unit-chkstoreopt`、`test/tools/storeOptCases.mjs`)於 w-orm 系列各套件須逐位元組相同,清單與比對指令見統一規格 T15.1,行為見 T15.2～T15.5.`src/copyRows.mjs`、`src/cloneRows.mjs` 依各自之驅動而異.
 
 ## R-EVSEND-01 `change`、`error` 經 wsemi `evEmit` 派發
 
@@ -34,9 +37,9 @@
 
 **規則句**
 
-1. `insert`、`insertBulk`、`save` 之陣列內有元素不是一列(`isRow` 為假)者,先於連線與主鍵之檢核整批拒絕,訊息為 `invalid data[<k>]: must be an object`,`k` 為索引最小者;`error` 事件恰一次,與 `autoGenPk` 無關.
-2. 無數據之形態不變(R-EMPTYROW-01).
-3. `del`、`delGfs` 不整批拒絕:該筆 `ok: 0`、`invalid id: not a string at [data[<k>].id]`;`del` 不採用其上另掛之 `id`.
+1. `insert`、`insertBulk`、`save` 之陣列內有元素不是一列(`isRow` 為假,含內建型別及其子類別之實例)者,先於連線與主鍵之檢核整批拒絕,訊息為 `invalid data[<k>]: must be an object`,`k` 為索引最小者;`error` 事件恰一次,與 `autoGenPk` 無關.
+2. 無數據之形態不變(R-EMPTYROW-01);唯一元素為空陣列者不看其標籤.
+3. `del`、`delGfs` 不整批拒絕:不是一列之元素該筆 `ok: 0`、`invalid id: not a string at [data[<k>].id]`,同批合法之列照刪;`del` 不讀取其主鍵,其上另掛之 `id` 不採用.`delGfs` 只看元素自有之 `id`.
 4. 判定不得以 `Symbol.toStringTag` 分辨陣列:帶自訂標籤之物件為一列,帶自訂標籤之陣列仍為陣列.
 5. 檢核之先後:複製 → 元素之形狀(`assertRows`)→ `toBSON`(R-ROWOBJ-01)→ 主鍵 → 字串良構 → 頂層鍵名.
 
@@ -49,16 +52,16 @@
 **規則句**
 
 1. `insert`、`insertBulk`、`save`、`del` 之資料只於複製時讀取一次;其後之檢核、主鍵判定、序列化與事件皆只讀複本,不經原型鏈執行存取器.
-2. 作法:`copyRows` 於複本之各層物件遮蔽繼承之存取器,以自有不可列舉之資料屬性蓋過,值為略過存取器後原型鏈上之第一個資料屬性,沒有者為 `undefined`;自有可列舉之欄位與原型皆不變.遮蔽之鍵為可列舉之存取器,與 `constructor`、`toBSON`、`Symbol.toStringTag`、列之 `id`.一般物件之原型鏈上有 `Proxy` 者無從遮蔽,原型改為 `Object.prototype`.
+2. 作法:`copyRows` 於複本之各層物件遮蔽繼承之存取器,以自有不可列舉之資料屬性蓋過,值為略過存取器後原型鏈上之第一個資料屬性,沒有者為 `undefined`;自有可列舉之欄位與原型皆不變.遮蔽之鍵為可列舉之存取器,與 `constructor`、`toBSON`、`Symbol.toStringTag`、列之 `id`.列之 `id` 只於列遮蔽(`keysRow`).原型鏈上有 `Proxy` 者無從遮蔽,原型改為本領域同類之原型(陣列、`Map`、`Set`、`Date`、位元組值),其餘為 `Object.prototype`.共用實作為 `src/hideAccessors.mjs`.
 3. `_bsontype` 與驅動之版本 Symbol 不遮蔽:`ObjectId`、`Decimal128` 等以不可列舉之存取器提供此二者,遮蔽則失去型別.
-4. 不複製而仍為原物件者(`Error`、以存取器或唯讀屬性自訂標籤之巢狀物件)不得改動;以物件身分判定(`cloneRows` 之 `origins`).
+4. 不複製而仍為原物件者(不是一列之元素、`Error`、以存取器或唯讀屬性自訂標籤之巢狀物件)不得改動;以物件身分判定(`cloneRows` 之 `origins`).
 5. 他領域(vm、jest)之 `Date`、`Map`、`Set`、`ArrayBuffer`、`SharedArrayBuffer`、型別陣列、`DataView`,複本之原型改為本領域之同類,其結果與本領域者相同;`Buffer` 於各領域為同一類別,不改.
-6. 自有之存取器於複製時讀取一次,轉為資料屬性;原型上之可列舉資料屬性不存入,其字串仍受良構檢核(R-ORMSTR-01).
-7. 緩衝區已分離之位元組值整批拒絕:`invalid data: must be a readable value`.
+6. 自有之存取器於複製時讀取一次,轉為資料屬性;原型上之可列舉資料屬性不存入,其字串仍受良構檢核(R-ORMSTR-01),惟帶自訂標籤之頂層列除外:其複本為只含自有可列舉欄位之一般物件(`src/copyRows.mjs` 之 `toPlain`),原型上者不在其內,故不檢.
+7. 內容不能讀取之位元組值(緩衝區已分離,或縮小至容不下該檢視)整批拒絕:`invalid data: must be a readable value`;長度為 0 而可讀者照常複製.`insertGfs` 不複製 `u8a`,於連線前以同一函數(`isUnreadable`)判定,訊息為 `invalid data[<k>].u8a: must be a readable value`.
 
-**盤點指令**:`copyRows\(` 1(`cloneData` 內);`cloneRows\(` 0(只由 `copyRows` 呼叫);`chkOrmData\(` 1,其引數為複本.
+**盤點指令**:`copyRows\(` 1(`cloneData` 內);`cloneRows\(` 0(只由 `copyRows` 呼叫);`isUnreadableBytes\(` 1(`insertGfs`);`chkOrmData\(` 1,其引數為複本.
 
-**測試**:`test/unit-copyrows.test.mjs`.
+**測試**:`test/unit-copyrows.test.mjs`(接線)、`test/unit-hideaccessors.test.mjs`、`test/unit-copybytes.test.mjs`(共用檔之行為)、`test/unit-gfsbytes.test.mjs`(`u8a`).
 
 **已知限制**:①規則 4 之物件與 `Map` 之鍵仍為呼叫端之物件;②複製時以賦值建立欄位,原型上有同名 setter 者由其處理;③型別陣列子類別之原型上之存取器不遮蔽;④自訂 `_bsontype` 之類別以存取器提供該值者仍會被驅動讀取.
 

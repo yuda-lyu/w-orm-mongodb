@@ -32,7 +32,7 @@ import isProxy from 'wsemi/src/isProxy.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
 import isu8arr from 'wsemi/src/isu8arr.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
-import { isDetached } from './cloneRows.mjs'
+import { isUnreadable as isUnreadableBytes } from './copyBytes.mjs'
 import copyRows, { chkRows, peek } from './copyRows.mjs'
 import hasRows, { isRow } from './hasRows.mjs'
 import { chkOpt, getLoc } from './chkStoreOpt.mjs'
@@ -60,7 +60,7 @@ import { chkOpt, getLoc } from './chkStoreOpt.mjs'
  * 詳見README之字串良構檢核。
  *
  * 資料之形狀(R-ROWSHAPE-01，w-orm系列一致)：是否為陣列只看Array.isArray；insert、insertBulk、save之陣列內有不是物件之元素(null、數字、字串、陣列、函數、Date、Map等)者整批reject且不連線，
- * 訊息為invalid data[k]: must be an object(k為索引最小者)，先於主鍵之檢核，與opt.autoGenPk無關；del與delGfs為該筆ok為0。類別實例與帶自訂Symbol.toStringTag之物件，有自有可列舉之欄位者即為一列。
+ * 訊息為invalid data[k]: must be an object(k為索引最小者)，先於主鍵之檢核，與opt.autoGenPk無關；del與delGfs為該筆ok為0。類別實例與帶自訂Symbol.toStringTag之物件，有自有可列舉之欄位者即為一列；Date、Map、Blob、URL等內建型別與其子類別之實例，不論有無欄位皆不是一列。
  * 陣列只有1筆而該筆為null、undefined、空字串、NaN或空陣列者視為無數據，不在此列。
  * 帶可呼叫之toBSON者(自有或繼承)不收(R-ROWOBJ-01)，因其寫入之內容為toBSON之回傳值而不是本套件所檢核之欄位；insert與insertBulk整批reject且不連線，save該筆ok為0，訊息為invalid data: not an object at [data[k]]。
  *
@@ -93,11 +93,11 @@ import { chkOpt, getLoc } from './chkStoreOpt.mjs'
  * insert、insertBulk、save、del、insertGfs、delGfs之data不可讀者整批reject(error事件於reject前恰發一次，不連線、不寫入、不刪除)，訊息為固定詞彙invalid data: must be a readable value，
  * 不含原例外文字、不回顯值；insert之option與option.returnList、save之option與option.autoInsert不可讀者亦同(invalid option: must be a readable value、invalid option.returnList: …、invalid option.autoInsert: …)；
  * selectByPk、selectByPkGfs之pk不可讀者整批reject(invalid pk: must be a readable value，error事件於reject前恰發一次，不連線)；
- * insertGfs之u8a不可讀者(含緩衝區已分離者)訊息為invalid data[k].u8a: must be a readable value；建構時opt、opt.autoGenPk、opt.url、opt.db、opt.cl不可讀者同步throw(invalid opt: …、invalid opt.<名>: must be a readable value)。
+ * insertGfs之u8a不可讀者(含緩衝區已分離，或縮小至容不下該值者)訊息為invalid data[k].u8a: must be a readable value；建構時opt、opt.autoGenPk、opt.url、opt.db、opt.cl不可讀者同步throw(invalid opt: …、invalid opt.<名>: must be a readable value)。
  * 容器可讀而其成員為拋錯之存取器者(opt.url、opt.db、opt.cl、opt.autoGenPk、option.returnList、option.autoInsert、長度為1之陣列data而[0]為存取器)於讀取處之try內捕捉，同樣轉為上列固定詞彙，不含存取器所拋之原例外文字(該文字由呼叫端之物件決定，可能含機敏字串)；
  * 容器本身不可讀者(option、opt為已撤銷之Proxy等)以容器名(invalid option: …、invalid opt: …)。
  * 資料內部之巢狀不可讀值(如id、欄位、陣列其後之元素、u8a為已撤銷之Proxy或拋錯之存取器，於複製處拋錯者)與頂層不可讀走同一通道：整批reject固定詞彙invalid data: must be a readable value，error事件恰一次(數據參數null)，不補值、不連線、不寫入、不刪除；
- * 複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(緩衝區已分離之位元組、原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
+ * 複製處(insert、insertBulk、save、del為深拷貝；insertGfs為陣列元素之讀取與展開，展開會執行元素自有可列舉之存取器，其餘只讀id與u8a之值；delGfs為陣列元素與其id之讀取，只讀id，其餘欄位不讀取)不分辨拋錯之原因，可讀而無法複製者(內容不能讀取之位元組值、原型為null之Date、過深之巢狀)亦同，原例外文字不轉出；
  * insertGfs、delGfs之id為不可讀之值者(非自有存取器，如已撤銷之Proxy)亦同(不再為invalid id: not a string)。
  * 入口階段之不可讀拒絕之error事件，數據參數一律為null；其後之整批拒絕與逐筆失敗之數據參數不變。
  * 可讀而型別不符者維持既有處理：data為5、字串、null、{}、[]等視為無數據之正常結果，selectByPk、selectByPkGfs之pk為5、String包裝物件等回傳null，option.returnList與opt.autoGenPk非布林值取預設；opt、opt.url、opt.db、opt.cl者見上方決定儲存位置之設定。
@@ -379,9 +379,9 @@ function WOrmMongodb(opt = {}) {
      * 深拷貝使用端輸入之數據，與外部使用數據脫勾，一律回傳陣列
      * 註: 陣列逐元素各自複製(R-ROWUNIT-01)：整個陣列一次複製時，同一物件於陣列內出現多次者其複本仍為同一物件，補上主鍵與_id即改到他列，或改到以該物件為巢狀值之列
      * 註: 複本內繼承之存取器皆已遮蔽(R-OWNDATA-01)，故其後之檢核、補主鍵與序列化不執行使用端之程式，檢核所見即寫入之值；自有之存取器於複製時讀取一次
-     * 註: 位元組值亦為獨立之複本，緩衝區已分離者拋錯(見cloneRows.mjs)
+     * 註: 位元組值亦為獨立之複本，內容不能讀取者(緩衝區已分離，或縮小至容不下該檢視)拋錯(見copyBytes.mjs)
      * 註: 使用端物件之存取器與Proxy陷阱於複製時執行(資料內之id、欄位、巢狀值、陣列其後之元素為已撤銷之Proxy或拋錯之存取器等)，
-     * 複製處不分辨拋錯之原因(含可讀而無法複製者，如原型為null之Date、過深之巢狀、已分離之緩衝區)，一律視為不可讀而回傳null，由呼叫端以rejectUnreadable(固定詞彙invalid data: must be a readable value)
+     * 複製處不分辨拋錯之原因(含可讀而無法複製者，如原型為null之Date、過深之巢狀、不能讀取之位元組值)，一律視為不可讀而回傳null，由呼叫端以rejectUnreadable(固定詞彙invalid data: must be a readable value)
      * 走與頂層不可讀相同之通道(error事件恰一次、數據參數為null後reject、不連線、不寫入、不刪除)；拋出之原例外為外來值，其文字不轉出
      *
      * @ignore
@@ -493,6 +493,24 @@ function WOrmMongodb(opt = {}) {
                 return true
             }
             isRow(Array.isArray(v) && v.length === 1 ? v[0] : v)
+            return false
+        }
+        catch (err) {
+            return true
+        }
+    }
+
+
+    /**
+     * 判定唯一之列(data本身，或其唯一元素)之型別標籤是否讀取即拋錯，供不複製整列之insertGfs、delGfs使用
+     *
+     * @ignore
+     * @param {*} v 輸入呼叫端給的資料容器，須為hasRows判定為有列者
+     * @returns {Boolean} 回傳是否不可讀布林值
+     */
+    function isUnreadableTag(v) {
+        try {
+            Object.prototype.toString.call(Array.isArray(v) && v.length === 1 ? v[0] : v)
             return false
         }
         catch (err) {
@@ -2353,7 +2371,7 @@ function WOrmMongodb(opt = {}) {
      * 註: 主鍵id含孤立代理字元或NUL者於連線與寫入之前整批reject且同批皆不寫入(訊息invalid id: 原因 at [data[k].id]，不回顯值)；
      * 本函數僅寫入id(檔名)與u8a(位元組)，其餘欄位不寫入故不檢核
      * 註: data(資料容器)為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value，error事件恰一次)，可讀而型別不符者視為無數據；
-     * u8a不可讀者(值為已撤銷之Proxy、緩衝區已分離之Uint8Array等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
+     * u8a不可讀者(值為已撤銷之Proxy、內容不能讀取之Uint8Array等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
      * 本函數不深拷貝，複製處為陣列元素之讀取與展開(展開會執行元素自有可列舉之存取器，含id、u8a以外之欄位；其餘只讀id與u8a之值，其餘欄位之值不讀取不檢核)：元素或id、u8a欄於此拋錯者(已撤銷之Proxy元素、ownKeys陷阱拋錯之元素、拋錯之存取器等)，
      * 以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，皆整批reject固定詞彙invalid data: must be a readable value(error事件恰一次，數據參數null，不連線、不寫入，先於逐筆檢核)；
      * 不可讀拒絕之error事件數據參數一律為null，其後之拒絕(invalid id、invalid data[k].u8a)之數據參數不變
@@ -2378,6 +2396,11 @@ function WOrmMongodb(opt = {}) {
                 nInserted: 0,
                 ok: 1,
             }
+        }
+
+        //check, 有欄位之列hasRows不讀其標籤, 另行判定(insert等於複製時判定)
+        if (isUnreadableTag(data)) {
+            return rejectUnreadable('insertGfs', 'data')
         }
 
         //client
@@ -2407,7 +2430,7 @@ function WOrmMongodb(opt = {}) {
             }
 
             //check, id與u8a之值為不可讀者(已撤銷之Proxy、Symbol.toStringTag拋錯之物件等)亦與頂層不可讀同一通道, 且先於逐筆檢核;
-            //探針置於判斷失敗之分支內才執行(有效輸入不多讀): id僅探針給了而非字串者(未帶id者由procPk處理), u8a僅探針非Uint8Array者; Uint8Array而緩衝區已分離者亦為不可讀, 不得存成空檔;
+            //探針置於判斷失敗之分支內才執行(有效輸入不多讀): id僅探針給了而非字串者(未帶id者由procPk處理), u8a僅探針非Uint8Array者; Uint8Array而內容不能讀取者(緩衝區已分離, 或縮小至容不下該檢視)亦為不可讀, 不得存成空檔;
             //isu8arr之判定結果記於u8aOks, 其後逐筆檢核沿用(不重判; wsemi 1.9.79起isu8arr以內部槽判定, 不讀u8a之Symbol.toStringTag)
             let u8aOks = []
             each(rows, function(v, k) {
@@ -2416,7 +2439,7 @@ function WOrmMongodb(opt = {}) {
                     throw mkReadErr('data')
                 }
                 u8aOks[k] = isu8arr(v.u8a)
-                if (u8aOks[k] ? isDetached(v.u8a) : chkReadable(v.u8a) !== '') {
+                if (u8aOks[k] ? isUnreadableBytes(v.u8a) : chkReadable(v.u8a) !== '') {
                     throw mkReadErr(`data[${k}].u8a`)
                 }
             })
@@ -2703,6 +2726,11 @@ function WOrmMongodb(opt = {}) {
             }
 
             return []
+        }
+
+        //check, 有欄位之列hasRows不讀其標籤, 另行判定(insert等於複製時判定)
+        if (isUnreadableTag(data)) {
+            return rejectUnreadable('delGfs', 'data')
         }
 
         //client

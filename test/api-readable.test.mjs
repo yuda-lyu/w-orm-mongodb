@@ -821,14 +821,14 @@ describe('readable', function() {
             await dropCl(cl)
         })
 
-        //建構之opt由chkOpt以標籤判定是否為物件(R-STOREOPT-01), 先於各鍵讀恰一次; 探針另讀者次數為2
-        it('constructor: a valid opt object is not touched by the probe (its Symbol.toStringTag is read once, before any key, to judge whether opt is an object)', async function() {
+        //建構之opt由chkOpt以內部槽與原型鏈判定是否為物件(R-STOREOPT-01), 不讀其標籤與鍵; 探針另讀者次數不為0
+        it('constructor: a valid opt object is not touched by the probe (its Symbol.toStringTag is not read)', async function() {
             let cl = genCl()
             let { cnt, handler } = genCounter()
             let wo = WOrm(new Proxy(genOpt(cl), handler))
             assert.ok(typeof wo.insert === 'function')
-            assert.strictEqual(cnt.get[0], 'Symbol(Symbol.toStringTag)')
-            assert.strictEqual(cnt.get.filter((k) => k === 'Symbol(Symbol.toStringTag)').length, 1, cnt.get.join(','))
+            assert.ok(cnt.get.length > 0)
+            assert.strictEqual(cnt.get.filter((k) => k === 'Symbol(Symbol.toStringTag)').length, 0, cnt.get.join(','))
             assert.strictEqual(cnt.ownKeys, 0)
             assert.deepStrictEqual(cnt.gopd, [])
             await dropCl(cl)

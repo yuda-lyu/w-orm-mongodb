@@ -524,9 +524,9 @@ describe('站點盤點(原始碼掃描; 與rulebook R-DIAG-01之站點表一致)
     let src = fs.readFileSync('./src/WOrmMongodb.mjs', 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, ''))
     let code = src.join('\n')
 
-    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs、複製用之cloneRows.mjs與copyRows.mjs、判定列之hasRows.mjs與檢核儲存位置之chkStoreOpt.mjs', function() {
+    it('不得自寫遮罩: 無本套件自有之getDiag.mjs與遮罩函數(只經wsemi), src只有WOrmMongodb.mjs、複製用之cloneRows.mjs、copyBytes.mjs、copyRows.mjs與hideAccessors.mjs、判定列之hasRows.mjs與檢核儲存位置之chkStoreOpt.mjs', function() {
         assert.ok(!fs.existsSync('./src/getDiag.mjs'))
-        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'chkStoreOpt.mjs', 'cloneRows.mjs', 'copyRows.mjs', 'hasRows.mjs'])
+        assert.deepStrictEqual(fs.readdirSync('./src').filter((f) => /\.(mjs|js)$/.test(f)).sort(), ['WOrmMongodb.mjs', 'chkStoreOpt.mjs', 'cloneRows.mjs', 'copyBytes.mjs', 'copyRows.mjs', 'hasRows.mjs', 'hideAccessors.mjs'])
         assert.ok(/import getDiag from 'wsemi\/src\/getDiag\.mjs'/.test(code))
         assert.ok(/import getDiagSecrets from 'wsemi\/src\/getDiagSecrets\.mjs'/.test(code))
         assert.ok(!/maskErr|maskText|cpMask|getBriefErr|getOptLog|getSecrets/.test(code), '殘留自寫之遮罩識別字')

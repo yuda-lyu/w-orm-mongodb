@@ -168,13 +168,43 @@ describe('unit-gfsbytes', function() {
             assert.deepEqual([...all], [0, 1, 2, 3, 4, 5])
         })
 
-        it('bytes whose buffer is detached: the whole batch rejects before connecting, one error event whose data is null', async function() {
-            let { f, w, evs } = await mk()
-            let u8a = new Uint8Array([1])
-            structuredClone(u8a.buffer, { transfer: [u8a.buffer] })
+        it('bytes that can not be read (the buffer is detached, or has become too small for the view): the whole batch rejects before connecting, one error event whose data is null', async function() {
+            let detached = () => {
+                let u8a = new Uint8Array([1])
+                structuredClone(u8a.buffer, { transfer: [u8a.buffer] })
+                return u8a
+            }
+            let shrunk = (C) => {
+                let b = new ArrayBuffer(8, { maxByteLength: 8 })
+                let u8a = C === Buffer ? Buffer.from(b, 4, 4) : new C(b, 4, 1)
+                b.resize(2)
+                return u8a
+            }
             let msg = 'invalid data[1].u8a: must be a readable value'
-            assert.equal((await rej(w.insertGfs([{ id: 'a', u8a: new Uint8Array([1]) }, { id: 'b', u8a }]))).message, msg)
-            assert.deepEqual([evs, f.nConn()], [[['error', 'insertGfs', null, msg]], 0])
+            for (let u8a of [detached(), Object.defineProperty(detached(), 'buffer', { value: new ArrayBuffer(1) }), shrunk(Uint8Array), shrunk(Buffer)]) {
+                let { f, w, evs } = await mk()
+                assert.equal((await rej(w.insertGfs([{ id: 'a', u8a: new Uint8Array([1]) }, { id: 'b', u8a }]))).message, msg)
+                assert.deepEqual([evs, f.nConn()], [[['error', 'insertGfs', null, msg]], 0])
+            }
+        })
+
+        it('control: u8a that is not bytes: one that can not be read (a revoked Proxy) and one that can be read (a string) have their own messages; both reject before connecting', async function() {
+            let { proxy, revoke } = Proxy.revocable({}, {})
+            revoke()
+            for (let [u8a, msg] of [[proxy, 'invalid data[1].u8a: must be a readable value'], ['bad', 'invalid data[1].u8a']]) {
+                let { f, w, evs } = await mk()
+                assert.equal((await rej(w.insertGfs([{ id: 'a', u8a: new Uint8Array([1]) }, { id: 'b', u8a }]))).message, msg)
+                assert.deepEqual([evs.map((v) => [v[0], v[1], v[3]]), f.nConn()], [[['error', 'insertGfs', msg]], 0])
+            }
+        })
+
+        it('control: bytes of length 0 that can be read are stored, also on a buffer that follows its length', async function() {
+            let { f, w } = await mk()
+            let b = new ArrayBuffer(4, { maxByteLength: 8 })
+            let u8a = new Uint8Array(b)
+            b.resize(0)
+            assert.equal((await w.insertGfs([{ id: 'a', u8a: new Uint8Array(0) }, { id: 'b', u8a }])).nInserted, 2)
+            assert.deepEqual(f.docs(`${N}.files`).map((v) => [v.filename, v.length]), [['a', 0], ['b', 0]])
         })
 
     })

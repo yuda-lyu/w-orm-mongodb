@@ -1,13 +1,12 @@
 import assert from 'assert/strict'
 import vm from 'vm'
 import WOrm from '../src/WOrmMongodb.mjs'
-import hasRows, { isRow } from '../src/hasRows.mjs'
 import fakeMongod from './tools/fakeMongod.mjs'
 
 
 //rulebook R-ROWSHAPE-01: 是否為陣列只看Array.isArray; insert、insertBulk、save之批次內有不是一列之元素者, 先於主鍵判定與任何寫入整批拒絕, 訊息為invalid data[<k>]: must be an object;
 //  帶自訂Symbol.toStringTag而有欄位之物件為一列; del為該筆ok為0
-//rulebook R-EMPTYROW-01: 無數據之形態
+//rulebook R-EMPTYROW-01: 無數據之形態; isRow與hasRows本身之行為由unit-hasrows驗之
 //  以真實驅動連假mongod(test/tools/fakeMongod.mjs), 不需docker
 
 
@@ -81,6 +80,10 @@ describe('unit-rowshape', function() {
             return Object.assign(arguments, { id: 'n' }) // eslint-disable-line prefer-rest-params
         })()],
         ['a Date made in another context', () => vm.runInNewContext('new Date(0)')],
+        ['a Blob with an own id', () => Object.assign(new Blob(['x']), { id: 'n' })],
+        ['a File with an own id', () => Object.assign(new File(['x'], 'f'), { id: 'n' })],
+        ['a URL with an own id', () => Object.assign(new URL('http://127.0.0.1/'), { id: 'n' })],
+        ['a Map with an own id and a tag of its own', () => Object.defineProperty(Object.assign(new Map(), { id: 'n' }), Symbol.toStringTag, { value: 'Object' })],
     ]
 
     for (let [nm, make] of ODDS) {
@@ -117,7 +120,39 @@ describe('unit-rowshape', function() {
         }
     }
 
+    it('del: an element that is not a row has an accessor named id that throws (own or inherited): it is not read, that element is ok 0, the rows of the batch are deleted', async function() {
+        let boom = {
+            get() {
+                throw new Error('PK-TRAP')
+            },
+            enumerable: true,
+            configurable: true,
+        }
+        for (let make of [() => new Error('e'), () => () => 1, () => [1], () => new Date(0), () => new Map(), () => new Blob(['x'])]) {
+            let own = Object.defineProperty(make(), 'id', boom)
+            let up = make()
+            Object.setPrototypeOf(up, Object.create(Object.getPrototypeOf(up), { id: boom }))
+            for (let v of [own, up]) {
+                let { f, w, evs } = await mk()
+                f.seed(N, { _id: 1, id: 'a' }, { _id: 2, id: 'b' }, { _id: 3, id: 'c' })
+                let ok = { n: 1, nDeleted: 1, ok: 1 }
+                assert.deepEqual(await w.del([{ id: 'a' }, v, { id: 'b' }]), [ok, { n: 0, nDeleted: 0, ok: 0, err: MSG_ID(1) }, ok])
+                assert.deepEqual(evs.map((e) => [e[0], e[1]]), [['error', 'del'], ['change', 'del']])
+                assert.deepEqual(f.rows(N), [{ id: 'c' }])
+            }
+        }
+    })
+
     for (let op of WRITES) {
+
+        it(`${op}: the error event of a refused batch carries the element that is not a row as it was given`, async function() {
+            for (let make of [() => new Error('e'), () => () => 1, () => new Map([['k', 1]]), () => new Blob(['x']), () => new Date(NaN)]) {
+                let { w, evs } = await mk()
+                let v = make()
+                await rej(w[op]([{ id: 'a' }, v]))
+                assert.deepEqual([evs.length, evs[0][0], evs[0][2][0], evs[0][2][1] === v], [1, 'error', { id: 'a' }, true])
+            }
+        })
 
         it(`${op}: the smallest index is reported, before a row that misses its key or has a bad one`, async function() {
             let { f, w } = await mk({ autoGenPk: false })
@@ -250,39 +285,30 @@ describe('unit-rowshape', function() {
         })
     }
 
+    for (let op of ['insertGfs', 'delGfs']) {
+        it(`control: ${op}: the only row has a tag that throws while being read (own or inherited): rejects before connecting, one error event whose data is null`, async function() {
+            let msg = 'invalid data: must be a readable value'
+            let get = () => {
+                throw new Error('READ')
+            }
+            let row = () => ({ id: 'a', u8a: new Uint8Array([1]) })
+            let own = Object.defineProperty(row(), Symbol.toStringTag, { get })
+            let inherited = Object.assign(Object.create(Object.defineProperty({}, Symbol.toStringTag, { get })), row())
+            let named = Object.defineProperty({ ...row(), length: 1 }, Symbol.toStringTag, { get }) //a column named length does not make it an array
+            for (let data of [own, inherited, named, [own], [inherited], [named]]) {
+                let { f, w, evs } = await mk()
+                assert.equal(await rej(w[op](data)), msg)
+                assert.deepEqual([evs, f.nConn()], [[['error', op, null, msg]], 0])
+            }
+        })
+    }
+
     it('insertGfs, delGfs: an object with a tag of its own is one row', async function() {
         let { f, w } = await mk()
         assert.equal((await w.insertGfs(tagged({ id: 'a', u8a: new Uint8Array([1]) }, 'Array'))).nInserted, 1)
         assert.equal((await w.insertGfs([new Named({ id: 'b', u8a: new Uint8Array([1]) })])).nInserted, 1)
         assert.deepEqual((await w.delGfs(new Named({ id: 'a' }))).map((v) => v.nDeleted), [1])
         assert.deepEqual(f.docs(`${N}.files`).map((v) => v.filename), ['b'])
-    })
-
-    it('control: isRow: a built-in object is not a row, also with a field of its own', function() {
-        let args = (function() {
-            return arguments // eslint-disable-line prefer-rest-params
-        })(1)
-        for (let v of [new Date(0), new Map(), new Set(), /n/, new Error('e'), Object('abc'), new Uint8Array(1), new DataView(new ArrayBuffer(1)), new ArrayBuffer(1), new SharedArrayBuffer(1), Promise.resolve(1), new WeakMap(), new WeakSet(), args, []]) {
-            v.a = 1
-            assert.deepEqual([Object.keys(v).includes('a'), isRow(v), hasRows(v)], [true, false, false], Object.prototype.toString.call(v))
-        }
-    })
-
-    it('hasRows, isRow: what is a row', function() {
-        for (let [nm, make] of ODDS) {
-            assert.equal(isRow(make()), false, nm)
-        }
-        for (let v of [{}, { a: 1 }, Object.create(null), new Named({ a: 1 }), tagged({ a: 1 }, 'Array')]) {
-            assert.equal(isRow(v), true)
-            assert.equal(hasRows([v]), true)
-            assert.equal(hasRows(v), Object.keys(v).length > 0)
-        }
-        assert.equal(isRow(new URL('http://127.0.0.1/')), false)
-        assert.equal(isRow(new Named({})), false)
-        assert.deepEqual([hasRows([5]), hasRows([null, null]), hasRows([null])], [true, true, false])
-        let { proxy, revoke } = Proxy.revocable({}, {})
-        revoke()
-        assert.deepEqual([hasRows(proxy), hasRows([proxy])], [false, false]) //不可讀者不拋錯, 由呼叫端另行區分
     })
 
 })
