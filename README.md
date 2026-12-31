@@ -248,6 +248,15 @@ test()
 
 ## 破壞性變更
 
+### `insertGfs`、`delGfs`之每一列皆檢查可否讀取、`u8a`只存入其本身之位元組(晚於1.2.94)
+
+函數之名稱、引數、回傳形狀與事件之名稱、引數皆不變。不保留舊行為，亦不提供相容選項：
+
+| 項目 | 原行為(Before) | 現行為(Now) | 呼叫端須做之事(What to do) |
+|---|---|---|---|
+| `insertGfs`、`delGfs`之陣列內有2筆以上，其中有讀取`Symbol.toStringTag`即拋錯之物件 | 照常處理 | 整批`reject`：`invalid data: must be a readable value`，`error`事件恰一次且數據參數為`null`，不連線；與只有該筆時相同，亦同`insert`系 | 先濾除，或另建一般物件，如`{ id: v.id, u8a: v.u8a }` |
+| `insertGfs`之`u8a`自帶名為`buffer`、`byteOffset`、`byteLength`之屬性 | 依該些屬性取得位元組 | 存入`u8a`本身之位元組，不讀取該些屬性 | 無 |
+
 ### 內建型別之值不是一列、內容不能讀取之位元組值拒收(晚於1.2.93，`w-orm-*`系列一致)
 
 函數之名稱、引數、回傳形狀與事件之名稱、引數皆不變。不保留舊行為，亦不提供相容選項：
@@ -388,7 +397,7 @@ test()
 | 複製處拋錯(`insert`、`insertBulk`、`save`、`del`、`insertGfs`、`delGfs`；含可讀而無法複製者，如原型為`null`之`Date`、過深之巢狀、記憶體已被轉移之位元組值) | `reject`該物件所拋之原例外(文字由呼叫端之物件決定，可能含機敏字串)；`insert`、`insertBulk`、`save`、`del`不發`error`事件，`insertGfs`、`delGfs`發一次且數據參數為呼叫端原值 | 整批`reject`：`invalid data: must be a readable value`；`error`事件於`reject`前恰發一次、數據參數為`null`；不連線、不補值、不寫入、不刪除。複製處不分辨拋錯之原因，亦不轉出其例外文字 |
 | `insertGfs`、`delGfs`之`id`為不可讀之值(已撤銷之`Proxy`、`Symbol.toStringTag`或`ownKeys`陷阱拋錯之物件等；非自有存取器) | `insertGfs`：`invalid id: not a string …`；`delGfs`：該筆`ok: 0`附`invalid id: not a string …`(與`insert`系之原例外不一致) | 同上列(整批`reject`、`invalid data: must be a readable value`)，與`insert`系一致；探針只置於「`id`給了而非字串」之分支內 |
 
-GFS系之處置：`insertGfs`、`delGfs`不深拷貝(`insertGfs`僅寫入`id`與`u8a`，`delGfs`僅讀`id`，其餘欄位不寫入、不讀取亦不檢核)，故只有實際讀取之處才算「複製處」：`insertGfs`之元素讀取、展開(拋錯之存取器、`ownKeys`陷阱拋錯之元素、已撤銷之`Proxy`元素)與`id`、`u8a`之值；`delGfs`之元素讀取與`id`；其餘欄位(如`delGfs`、`insertGfs`之非`id`／`u8a`欄為已撤銷之`Proxy`或巢狀值不可讀)不被讀取，維持成功。範圍只到複製處為止：複製之後不執行原型上之存取器；讀取`Error`值之`message`等所拋者屬外來錯誤之診斷出口，維持原例外(經`outErr`遮除連線憑證)，不在本變更範圍；此原例外文字由呼叫端之物件決定，請勿於其中放置機敏字串。
+GFS系之處置：`insertGfs`、`delGfs`不深拷貝(`insertGfs`僅寫入`id`與`u8a`，`delGfs`僅讀`id`，其餘欄位不寫入、不讀取亦不檢核)，故只有實際讀取之處才算「複製處」：`insertGfs`之元素讀取(每一筆皆含其`Symbol.toStringTag`)、展開(拋錯之存取器、`ownKeys`陷阱拋錯之元素、已撤銷之`Proxy`元素)與`id`、`u8a`之值；`delGfs`之元素讀取(每一筆皆含其`Symbol.toStringTag`)與`id`；其餘欄位(如`delGfs`、`insertGfs`之非`id`／`u8a`欄為已撤銷之`Proxy`或巢狀值不可讀)不被讀取，維持成功。範圍只到複製處為止：複製之後不執行原型上之存取器；讀取`Error`值之`message`等所拋者屬外來錯誤之診斷出口，維持原例外(經`outErr`遮除連線憑證)，不在本變更範圍；此原例外文字由呼叫端之物件決定，請勿於其中放置機敏字串。
 
 **入口階段拒絕之`error`事件**(上列不可讀拒絕，含頂層、選項、存取器、巢狀值、`insertGfs`之`u8a`值、`selectByPk`之`pk`)之數據參數一律為`null`(不把不可讀之值交給訂閱函數)；入口階段之後之整批拒絕(如`invalid id: not a string`、`autoGenPk`為`false`而缺`id`、`invalid data: string contains lone surrogate`、`insertGfs`之`u8a`可讀而非`Uint8Array`)與逐筆失敗之數據參數不變。
 

@@ -81,3 +81,7 @@
    - 原型鏈上有 `Proxy` 之陣列、`Map`、`Set`、`Date`、位元組值,複本之原型改為該類別之原型。
    - `opt` 為帶欄位之 `Blob`、`File`、`DOMException`、標籤為 `Object` 之 `Map` 者由照收改為建構時拒絕;標籤為 `Array`、`Map` 等之一般物件由拒絕改為照收。
    - 不變:有效輸入之回傳值、計數、庫內容與事件;繼承 `EventTarget` 之類別實例仍為一列。
+13.**2026-12-31 GridFS 之列與位元組**(R-READABLE-01、R-OWNDATA-01 規則 8;晚於 1.2.94;不保留舊行為;逐項之 Before、Now、What to do 見 README〈破壞性變更〉之「晚於1.2.94」一節):
+   - `insertGfs`、`delGfs` 之批次內有型別標籤讀取拋錯之列者,由照常處理改為整批拒絕 `invalid data: must be a readable value`,與只有該列時相同.
+   - `insertGfs` 之 `u8a` 自帶 `buffer`、`byteOffset`、`byteLength` 之屬性者,由依該些屬性取得位元組改為存入其本身之位元組.
+   - 不變:其餘輸入之回傳值、庫內容與事件;大檔仍以同一塊記憶體分塊送出.

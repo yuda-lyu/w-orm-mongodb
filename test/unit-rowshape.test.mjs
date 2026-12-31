@@ -303,6 +303,63 @@ describe('unit-rowshape', function() {
         })
     }
 
+    for (let op of ['insertGfs', 'delGfs']) {
+
+        it(`${op}: a row among others has a tag that throws while being read (own or inherited): the same as when it is the only row, nothing is stored or deleted`, async function() {
+            let msg = 'invalid data: must be a readable value'
+            let get = () => {
+                throw new Error('READ')
+            }
+            let row = (id = 'a') => ({ id, u8a: new Uint8Array([1]) })
+            let own = () => Object.defineProperty(row(), Symbol.toStringTag, { get })
+            let inherited = () => Object.assign(Object.create(Object.defineProperty({}, Symbol.toStringTag, { get })), row())
+            for (let make of [own, inherited]) {
+                for (let data of [[make(), row('b')], [row('b'), make()], [row('b'), make(), row('c')], [null, make()], [make(), make()]]) {
+                    let { f, w, evs } = await mk()
+                    assert.equal(await rej(w[op](data)), msg)
+                    assert.deepEqual([evs, f.nConn()], [[['error', op, null, msg]], 0])
+                }
+            }
+        })
+
+        it(`control: ${op}: rows with a tag that can be read are handled as usual, each tag is read once`, async function() {
+            let { f, w } = await mk()
+            let n = 0
+            let row = (id) => Object.defineProperty({ id, u8a: new Uint8Array([1]) }, Symbol.toStringTag, {
+                get: () => {
+                    n++
+                    return 'Map'
+                },
+            })
+            if (op === 'delGfs') {
+                await w.insertGfs(['a', 'b', 'c'].map((id) => ({ id, u8a: new Uint8Array([1]) })))
+            }
+            let r = await w[op]([row('a'), row('b')])
+            assert.equal(n, 2)
+            if (op === 'delGfs') {
+                assert.deepEqual(r.map((v) => [v.ok, v.nDeleted]), [[1, 1], [1, 1]])
+                assert.deepEqual(f.docs(`${N}.files`).map((v) => v.filename), ['c'])
+            }
+            else {
+                assert.deepEqual(r, { n: 2, nInserted: 2, ok: 1 })
+                assert.deepEqual(f.docs(`${N}.files`).map((v) => v.filename), ['a', 'b'])
+            }
+        })
+
+    }
+
+    it('control: delGfs: a row among others whose keys throw while being read, and whose id can be read, is deleted', async function() {
+        let { f, w } = await mk()
+        await w.insertGfs(['a', 'b', 'c'].map((id) => ({ id, u8a: new Uint8Array([1]) })))
+        let v = new Proxy({ id: 'a' }, {
+            ownKeys() {
+                throw new Error('KEYS')
+            },
+        })
+        assert.deepEqual((await w.delGfs([v, { id: 'b' }])).map((v) => [v.ok, v.nDeleted]), [[1, 1], [1, 1]])
+        assert.deepEqual(f.docs(`${N}.files`).map((v) => v.filename), ['c'])
+    })
+
     it('insertGfs, delGfs: an object with a tag of its own is one row', async function() {
         let { f, w } = await mk()
         assert.equal((await w.insertGfs(tagged({ id: 'a', u8a: new Uint8Array([1]) }, 'Array'))).nInserted, 1)

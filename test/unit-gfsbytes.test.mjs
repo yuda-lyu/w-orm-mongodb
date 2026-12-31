@@ -132,6 +132,12 @@ describe('unit-gfsbytes', function() {
             return got
         }
 
+        //stored, 庫內檔案id之[長度, 各塊之位元組]
+        let stored = (f, id) => {
+            let doc = f.docs(`${N}.files`).find((v) => v.filename === id)
+            return [doc.length, f.docs(`${N}.chunks`).filter((v) => String(v.files_id) === String(doc._id)).flatMap((v) => [...v.data.buffer])]
+        }
+
         it('the bytes are sent in pieces from the memory that was given, without copying the whole', async function() {
             let got = take()
             let { w } = await mk()
@@ -146,6 +152,17 @@ describe('unit-gfsbytes', function() {
             assert.deepEqual(got.map((v) => v.byteOffset), [5, 5 + 10 * MB, 5 + 20 * MB])
             assert.ok(got.every((v) => v.buffer === all.buffer))
             assert.deepEqual([...got[0].subarray(0, 3), ...got[2]], [1, 2, 3, 4, 5, 6])
+        })
+
+        it('bytes with a property of its own named buffer are also sent from their own memory, without copying the whole', async function() {
+            let got = take()
+            let { w } = await mk()
+            let all = new Uint8Array(12 * MB)
+            let u8a = all.subarray(7)
+            Object.defineProperty(u8a, 'buffer', { value: new ArrayBuffer(12 * MB) })
+            assert.equal((await w.insertGfs({ id: 'a', u8a })).nInserted, 1)
+            assert.deepEqual(got.map((v) => [v.byteOffset, v.length]), [[7, 10 * MB], [7 + 10 * MB, 2 * MB - 7]])
+            assert.ok(got.every((v) => v.buffer === all.buffer))
         })
 
         it('control: a part of a larger buffer, a Buffer, bytes on a SharedArrayBuffer and an empty file: only that part is stored and read back', async function() {
@@ -166,6 +183,44 @@ describe('unit-gfsbytes', function() {
                 assert.deepEqual([doc.length, bs], [kp[id][1].length, kp[id][1]], id)
             }
             assert.deepEqual([...all], [0, 1, 2, 3, 4, 5])
+        })
+
+        for (let [nm, make] of [
+            ['a Uint8Array', () => new Uint8Array([1, 2, 3])],
+            ['a part of a larger buffer', () => new Uint8Array([0, 1, 2, 3, 4]).subarray(1, 4)],
+            ['a Buffer', () => Buffer.from([1, 2, 3])],
+        ]) {
+            it(`${nm} with properties of its own named buffer, byteOffset, byteLength or length: the bytes of the value itself are stored, those properties are not read`, async function() {
+                let boom = () => {
+                    throw new Error('READ')
+                }
+                let other = new Uint8Array(8).fill(9).buffer
+                let descs = [
+                    { buffer: { value: other } },
+                    { byteOffset: { value: 1 } },
+                    { byteLength: { value: 1 } },
+                    { byteLength: { value: 99999 } },
+                    { length: { value: 1 } },
+                    { buffer: { value: other }, byteOffset: { value: 4 }, byteLength: { value: 4 } },
+                    { buffer: { get: boom }, byteOffset: { get: boom }, byteLength: { get: boom }, length: { get: boom } },
+                ]
+                let { f, w, evs } = await mk()
+                let r = await w.insertGfs(descs.map((d, k) => ({ id: `f${k}`, u8a: Object.defineProperties(make(), d) })))
+                assert.deepEqual(r, { n: descs.length, nInserted: descs.length, ok: 1 })
+                assert.deepEqual(evs.map((v) => [v[0], v[1]]), [['change', 'insertGfs']])
+                for (let k = 0; k < descs.length; k++) {
+                    assert.deepEqual(stored(f, `f${k}`), [3, [1, 2, 3]], `f${k}`)
+                }
+                assert.equal(f.docs(`${N}.files`).length, descs.length)
+            })
+        }
+
+        it('the memory of the bytes has a byteLength of its own that is too small: the bytes are stored', async function() {
+            let { f, w } = await mk()
+            let u8a = new Uint8Array([1, 2, 3])
+            Object.defineProperty(u8a.buffer, 'byteLength', { value: 1 })
+            assert.equal((await w.insertGfs({ id: 'a', u8a })).nInserted, 1)
+            assert.deepEqual(stored(f, 'a'), [3, [1, 2, 3]])
         })
 
         it('bytes that can not be read (the buffer is detached, or has become too small for the view): the whole batch rejects before connecting, one error event whose data is null', async function() {

@@ -58,8 +58,16 @@
 5. 他領域(vm、jest)之 `Date`、`Map`、`Set`、`ArrayBuffer`、`SharedArrayBuffer`、型別陣列、`DataView`,複本之原型改為本領域之同類,其結果與本領域者相同;`Buffer` 於各領域為同一類別,不改.
 6. 自有之存取器於複製時讀取一次,轉為資料屬性;原型上之可列舉資料屬性不存入,其字串仍受良構檢核(R-ORMSTR-01),惟帶自訂標籤之頂層列除外:其複本為只含自有可列舉欄位之一般物件(`src/copyRows.mjs` 之 `toPlain`),原型上者不在其內,故不檢.
 7. 內容不能讀取之位元組值(緩衝區已分離,或縮小至容不下該檢視)整批拒絕:`invalid data: must be a readable value`;長度為 0 而可讀者照常複製.`insertGfs` 不複製 `u8a`,於連線前以同一函數(`isUnreadable`)判定,訊息為 `invalid data[<k>].u8a: must be a readable value`.
+8. 位元組值之緩衝區與範圍以內建之存取器(載入時取得)讀取,不讀 `v.buffer`、`v.byteOffset`、`v.byteLength`、`v.length`:物件可自帶同名之屬性,依其取得者不是該值之位元組.站點全集:
 
-**盤點指令**:`copyRows\(` 1(`cloneData` 內);`cloneRows\(` 0(只由 `copyRows` 呼叫);`isUnreadableBytes\(` 1(`insertGfs`);`chkOrmData\(` 1,其引數為複本.
+   | 站點 | 作法 | 判定 |
+   |---|---|---|
+   | `src/WOrmMongodb.mjs` 之 `toView`(`_writeGfs` 用) | 三個內建存取器取得範圍後另建檢視,其後只讀該檢視 | 已套(2026-12-31 hz2055) |
+   | `src/copyBytes.mjs` 之 `isUnreadable` | `TypedArray.prototype.keys`、`DataView.prototype` 之 `byteLength` 存取器 | 已套 |
+   | `src/copyBytes.mjs` 之 `copyBytes` | wsemi `cloneData`(以內建存取器讀取) | 已套 |
+   | `selectByPkGfs` 之各塊 | 驅動產生之 `Buffer`,不是呼叫端之值 | 不適用 |
+
+**盤點指令**:`copyRows\(` 1(`cloneData` 內);`cloneRows\(` 0(只由 `copyRows` 呼叫);`isUnreadableBytes\(` 1(`insertGfs`);`chkOrmData\(` 1,其引數為複本;`\.(buffer|byteOffset|byteLength)\b` 於 `src/` 只有註解(`copyBytes.mjs` 1).
 
 **測試**:`test/unit-copyrows.test.mjs`(接線)、`test/unit-hideaccessors.test.mjs`、`test/unit-copybytes.test.mjs`(共用檔之行為)、`test/unit-gfsbytes.test.mjs`(`u8a`).
 
@@ -92,9 +100,9 @@
 **規則句**
 
 1. `selectByPkGfs` 收集各塊,結束時配置一次總長之 `Uint8Array` 並逐塊填入;不得於每塊到達時重新配置並合併.
-2. `insertGfs` 以 `u8a` 同一塊記憶體之檢視分塊送出(`_writeGfs`),不先複製整份.
+2. `insertGfs` 以 `u8a` 同一塊記憶體之檢視(`toView`)分塊送出(`_writeGfs`),不先複製整份;不改用 `copyBytes`:其複製整份,大檔之記憶體用量加倍.
 3. 中途出錯者以該錯誤 `reject`,不回傳部分內容.
 
-**盤點指令**:`Buffer\.concat|new Uint8Array\(` 1(`selectByPkGfs`).
+**盤點指令**:`Buffer\.(concat|from)|new Uint8Array\(` 於 `src/WOrmMongodb.mjs` 2(`toView` 之檢視、`selectByPkGfs` 之配置).
 
 **測試**:`test/unit-gfsbytes.test.mjs`(空檔、單塊、多塊、中途出錯;複製總位元組與塊數成正比).

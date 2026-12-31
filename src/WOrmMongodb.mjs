@@ -38,6 +38,13 @@ import hasRows, { isRow } from './hasRows.mjs'
 import { chkOpt, getLoc } from './chkStoreOpt.mjs'
 
 
+//toView, 取Uint8Array(含Buffer)之同一塊記憶體之檢視, 不複製; 範圍以內建之存取器(載入時取得)讀取: 物件可自帶名為buffer、byteOffset、byteLength之屬性(作法同copyBytes.mjs)
+let [getBuffer, getByteOffset, getByteLength] = ['buffer', 'byteOffset', 'byteLength'].map((k) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), k).get)
+let toView = (u8a) => {
+    return new Uint8Array(getBuffer.call(u8a), getByteOffset.call(u8a), getByteLength.call(u8a))
+}
+
+
 /**
  * 操作資料庫(MongoDB)
  *
@@ -502,20 +509,15 @@ function WOrmMongodb(opt = {}) {
 
 
     /**
-     * 判定唯一之列(data本身，或其唯一元素)之型別標籤是否讀取即拋錯，供不複製整列之insertGfs、delGfs使用
+     * 讀取一列之型別標籤，讀取即拋錯者不攔截(為不可讀之列)，供不複製整列之insertGfs、delGfs於取得各列時使用；insert等於複製時讀取
      *
      * @ignore
-     * @param {*} v 輸入呼叫端給的資料容器，須為hasRows判定為有列者
-     * @returns {Boolean} 回傳是否不可讀布林值
+     * @param {*} v 輸入一列
+     * @returns {*} 回傳所輸入之列
      */
-    function isUnreadableTag(v) {
-        try {
-            Object.prototype.toString.call(Array.isArray(v) && v.length === 1 ? v[0] : v)
-            return false
-        }
-        catch (err) {
-            return true
-        }
+    function readTag(v) {
+        Object.prototype.toString.call(v)
+        return v
     }
 
 
@@ -1047,7 +1049,7 @@ function WOrmMongodb(opt = {}) {
      * 使用GridFS，寫入單一檔案
      * 註: 每次只交給驅動一塊(大小同chunkSizeBytes)，令同時送出之chunk至多一個：一次交付整個檔案時驅動會同時送出全部chunk，
      * 其一失敗而拋錯時其餘仍在寫入，隨後之清除即可能漏掉較晚寫入者
-     * 註: buf為u8a同一塊記憶體之檢視，不另複製整份(R-GFSBYTES-01)，故完成前不得改動其內容
+     * 註: view為u8a同一塊記憶體之檢視，不另複製整份(R-GFSBYTES-01)，故完成前不得改動其內容
      *
      * @ignore
      * @param {Object} bucket 輸入GridFSBucket物件
@@ -1068,9 +1070,9 @@ function WOrmMongodb(opt = {}) {
         //stream
         let sm = new stream.Readable()
         sm._read = () => {}
-        let buf = Buffer.from(u8a.buffer, u8a.byteOffset, u8a.byteLength)
-        for (let i = 0; i < buf.length; i += chunkSizeBytes) {
-            sm.push(buf.subarray(i, i + chunkSizeBytes))
+        let view = toView(u8a)
+        for (let i = 0; i < view.length; i += chunkSizeBytes) {
+            sm.push(view.subarray(i, i + chunkSizeBytes))
         }
         sm.push(null)
         sm.pipe(ws) //pipe是接bucket的Writable, 所以會監聽finish
@@ -2372,7 +2374,7 @@ function WOrmMongodb(opt = {}) {
      * 本函數僅寫入id(檔名)與u8a(位元組)，其餘欄位不寫入故不檢核
      * 註: data(資料容器)為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value，error事件恰一次)，可讀而型別不符者視為無數據；
      * u8a不可讀者(值為已撤銷之Proxy、內容不能讀取之Uint8Array等)訊息為invalid data[k].u8a: must be a readable value，可讀而非Uint8Array者為invalid data[k].u8a；
-     * 本函數不深拷貝，複製處為陣列元素之讀取與展開(展開會執行元素自有可列舉之存取器，含id、u8a以外之欄位；其餘只讀id與u8a之值，其餘欄位之值不讀取不檢核)：元素或id、u8a欄於此拋錯者(已撤銷之Proxy元素、ownKeys陷阱拋錯之元素、拋錯之存取器等)，
+     * 本函數不深拷貝，複製處為陣列元素之讀取(含其型別標籤)與展開(展開會執行元素自有可列舉之存取器，含id、u8a以外之欄位；其餘只讀id與u8a之值，其餘欄位之值不讀取不檢核)：元素或id、u8a欄於此拋錯者(已撤銷之Proxy元素、Symbol.toStringTag或ownKeys陷阱拋錯之元素、拋錯之存取器等)，
      * 以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，皆整批reject固定詞彙invalid data: must be a readable value(error事件恰一次，數據參數null，不連線、不寫入，先於逐筆檢核)；
      * 不可讀拒絕之error事件數據參數一律為null，其後之拒絕(invalid id、invalid data[k].u8a)之數據參數不變
      *
@@ -2398,11 +2400,6 @@ function WOrmMongodb(opt = {}) {
             }
         }
 
-        //check, 有欄位之列hasRows不讀其標籤, 另行判定(insert等於複製時判定)
-        if (isUnreadableTag(data)) {
-            return rejectUnreadable('insertGfs', 'data')
-        }
-
         //client
         let client = null
 
@@ -2416,13 +2413,13 @@ function WOrmMongodb(opt = {}) {
             }
 
             //copy, 僅淺拷貝數據物件而不深拷貝u8a, 因u8a僅供讀取, 深拷貝大量二進位數據成本過高;
-            //本函數之複製處為陣列元素之讀取與展開(展開會執行元素自有可列舉之存取器, 含id、u8a以外之欄位; 欄位之值本身不被讀取): 使用端物件之存取器與Proxy陷阱於此執行, 拋錯者(元素為已撤銷之Proxy或其陷阱拋錯、任一自有欄位為拋錯之存取器等)
+            //本函數之複製處為陣列元素之讀取(含其型別標籤, 每一列皆讀)與展開(展開會執行元素自有可列舉之存取器, 含id、u8a以外之欄位; 欄位之值本身不被讀取): 使用端物件之存取器與Proxy陷阱於此執行, 拋錯者(元素為已撤銷之Proxy或其陷阱拋錯、任一自有欄位為拋錯之存取器等)
             //與頂層不可讀同一通道(固定詞彙invalid data: must be a readable value, error事件恰一次且數據參數為null, 不連線、不寫入), 不分辨拋錯之原因, 其原例外文字不轉出;
             //須先於逐筆檢核(與insert等複製先於檢核一致)
             let rows = null
             try {
                 rows = map(data, function(v) {
-                    return { ...v }
+                    return { ...readTag(v) }
                 })
             }
             catch (err) {
@@ -2707,7 +2704,7 @@ function WOrmMongodb(opt = {}) {
      * 註: 主鍵只認自有可列舉之資料屬性(R-PKOWN-01)：id為繼承(原型鏈上，不論繼承值之型別)或自有不可列舉者視為未給主鍵(該筆ok為0，invalid id: not a string at [data[k].id])，
      * 不得以原型上之值刪除庫內同值之檔案；判定時不執行原型上之存取器
      * 註: data(資料容器)為讀取即拋錯(不可讀)者於連線之前整批reject(invalid data: must be a readable value，error事件恰一次，不刪除任何數據)，可讀而型別不符者視為無數據(回傳空陣列)；
-     * 本函數不深拷貝，複製處為陣列元素與其id之讀取(僅讀id，其餘欄位不讀取不檢核)：元素或id於此拋錯者(已撤銷之Proxy元素、拋錯之存取器等)，以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，
+     * 本函數不深拷貝，複製處為陣列元素(含其型別標籤)與其id之讀取(僅讀id，其餘欄位不讀取不檢核)：元素或id於此拋錯者(已撤銷之Proxy元素、Symbol.toStringTag拋錯之元素、拋錯之存取器等)，以及id之值為不可讀者(非自有存取器，如已撤銷之Proxy)，
      * 皆整批reject固定詞彙invalid data: must be a readable value(error事件恰一次，數據參數null，不連線、不刪除任何數據，先於逐筆處置)，不再為該筆ok為0
      *
      * @memberOf WOrmMongodb
@@ -2728,11 +2725,6 @@ function WOrmMongodb(opt = {}) {
             return []
         }
 
-        //check, 有欄位之列hasRows不讀其標籤, 另行判定(insert等於複製時判定)
-        if (isUnreadableTag(data)) {
-            return rejectUnreadable('delGfs', 'data')
-        }
-
         //client
         let client = null
 
@@ -2741,14 +2733,12 @@ function WOrmMongodb(opt = {}) {
         try {
 
             //data與ids, 複製為普通陣列(元素不深拷貝, 僅取其id), 使其後ids、msgBads與逐筆處理之索引一致, 不受呼叫端改動陣列影響, 僅取一次id, 其後一律使用此處之id(檢查之值即使用之值);
-            //本函數之複製處為陣列元素與其id之讀取: 使用端物件之存取器與Proxy陷阱於此執行, 拋錯者(元素為已撤銷之Proxy或其陷阱拋錯、id為拋錯之存取器等)
+            //本函數之複製處為陣列元素(含其型別標籤, 每一列皆讀)與其id之讀取: 使用端物件之存取器與Proxy陷阱於此執行, 拋錯者(元素為已撤銷之Proxy或其陷阱拋錯、id為拋錯之存取器等)
             //與頂層不可讀同一通道(固定詞彙invalid data: must be a readable value, error事件恰一次且數據參數為null, 不連線、不刪除), 不分辨拋錯之原因, 其原例外文字不轉出;
             //本函數只讀id, 故其餘欄位(含其不可讀者)不讀不檢核
             let ids = null
             try {
-                data = map(Array.isArray(data) ? data : [data], function(v) {
-                    return v
-                })
+                data = map(Array.isArray(data) ? data : [data], readTag)
                 //主鍵只認自有可列舉之屬性(R-PKOWN-01): 本函數不複製data, 元素之id為繼承者或自有不可列舉者視為未給(getDelPk回undefined),
                 //不得以其值刪除庫內同值之檔案; 查描述子亦屬讀取元素, 拋錯者(Proxy之getOwnPropertyDescriptor陷阱等)走同一通道
                 ids = map(data, function(v) {

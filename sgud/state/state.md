@@ -2,7 +2,7 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見 `sgud/exp/experience.md`)。藍圖(規則)見 `sgud/rule/rulebook.md`(R-DIAG-01 之細節見 `sgud/rule/rulebook_diag.md`)。
 
-- 套件版本:`package.json` 1.2.93(發布由使用者或主控負責).相依:`wsemi` ^1.9.132(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
+- 套件版本:`package.json` 1.2.94(發布由使用者或主控負責).相依:`wsemi` ^1.9.134(診斷輸出與遮罩、字串良構檢核、可讀性探針、`iseint`、`isstr`、`getErrorMessage` 之共用模組)、`mongodb` ^7.10.1(非自有套件;驅動升版時依〈驅動 7.9.1 調適〉重測回顯形態).
 - 本檔於 2026-10-28(mongo-run01)首次建立;更早之功能現況請以 `sgud/rule/rulebook.md` 之 R-FIND-01、R-ORMSTR-01 與〈破壞性變更紀錄〉為準。
 
 - 2026-12-27 主控驗收(排程第 1681 項):`opt`、`opt.url`、`opt.db`、`opt.cl` 給了而無效者建構時拒絕(規則 R-STOREOPT-01);自寫探測 66 項全符合,整套 `npm test`(經測試鎖)6,872 passing、0 failing(12 分).
@@ -22,7 +22,8 @@
 | 批次之元素須為物件,否則整批拒絕;是否陣列只看 `Array.isArray`,自訂標籤之物件為一列;內建型別(含 `Blob`、`URL` 等)帶欄位者亦不是一列 | R-ROWSHAPE-01 | `unit-rowshape`、`unit-hasrows`、`unit-keyname` | 完成(2026-12-29) |
 | 檢核通過之值即寫入之值:原型上之存取器不執行;他領域之內建值同本領域;不能讀取之位元組值(緩衝區已分離,或縮小至容不下該值)拒絕;呼叫當下之快照 | R-OWNDATA-01、R-SNAPSHOT-01 | `unit-copyrows`、`unit-copybytes`、`unit-hideaccessors`、`unit-interfere` | 完成(2026-12-29) |
 | 寫入之無效 `Date` 存為 `null` | R-BADDATE-01 | `unit-copyrows`、`unit-rowinput` | 完成(2026-12-29) |
-| GridFS 讀寫之複製量與檔案大小成正比 | R-GFSBYTES-01 | `unit-gfsbytes` | 完成(2026-12-29) |
+| GridFS 讀寫之複製量與檔案大小成正比;`insertGfs` 只存入 `u8a` 本身之位元組,不讀其自帶之同名屬性 | R-GFSBYTES-01、R-OWNDATA-01 規則 8 | `unit-gfsbytes` | 完成(2026-12-31;晚於 1.2.94) |
+| `insertGfs`、`delGfs` 之每一列皆檢查型別標籤可否讀取,讀取拋錯者整批拒絕,不依批次長度而異(`delGfs` 之 `ownKeys` 陷阱拋錯者尚未統一,見帳本已知限制 8) | R-READABLE-01 規則句 10 | `unit-rowshape`、`api-readable` | 完成(2026-12-31;晚於 1.2.94) |
 | 資料頂層之鍵 `_id`、含 `.`、`$` 開頭者拒收 | R-KEYNAME-01 | `unit-keyname`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
 | 輸入之列:同一物件於一批內出現多次者各為一列、寫入之 `undefined` 欄視為未給、`[{}]` 為一列、無數據時仍檢核選項、`save` 同批同主鍵以最後一筆為準 | R-ROWUNIT-01、R-UNDEF-01、R-EMPTYROW-01、R-EMPTYOPT-01、R-SAMEPK-01 | `unit-rowinput`、`api-basic`、`api-insertbulk-rs` | 完成(見下) |
 | 時限選項 `connectTimeoutMs`、`queryTimeoutMs`,逾時者補 `code: 'TIMEOUT'` | R-TIMEOUT-01 | `unit-timeout` | 完成(見下) |
@@ -103,6 +104,7 @@
 
 ## 最近一次驗證
 
+- 2026-12-31 GridFS 之列與位元組(hz2055;R-READABLE-01 規則句 10、R-OWNDATA-01 規則 8、R-GFSBYTES-01;晚於 1.2.94;wsemi 1.9.134;共用檔未改):全套 `npm test` **7326 passing / 0 pending / 0 failing**;修前紅 9 案;8 處改回舊寫法皆轉紅;變異檢查(改動行)32 項殺 31、等價 1.
 - 2026-12-30 共用檔、內建型別之判定、不能讀取之位元組值(or1923;R-ROWSHAPE-01、R-OWNDATA-01、R-STOREOPT-01;統一規格 T15;晚於 1.2.93;wsemi 1.9.132):四檔與其測試於 w-orm-lowdb、w-orm-lmdb、w-orm-level、w-orm-mongodb 逐位元組相同;`insertGfs` 之 `u8a` 不能讀取者連線前拒絕.全套 `npm test` **7316 passing / 0 pending / 0 failing**;改前改後對拍 300 組、4,200 個操作 0 處不同;機械變異 共用檔 335 項殺 327(其餘 6 項等價、2 項為懸置),其餘改動 98 項殺 97(餘 1 項等價).
 - 2026-12-29 事件發送、資料複製與輸入形狀(kc1775;R-EVSEND-01、R-EVRES-01、R-ROWSHAPE-01、R-OWNDATA-01、R-SNAPSHOT-01、R-BADDATE-01、R-GFSBYTES-01;wsemi 1.9.129):全套 `npm test` 31 檔 **7152 passing / 0 failing / 0 pending**.修前紅(改前 `src` 搭現行 6 個測試檔)193 案;42 處改動逐處改回皆有案轉紅.改前改後對拍(真 standalone 與 replica set,880 次隨機操作)回傳值、事件、資料庫內容 0 處不同,事件之 `_id` 除外(R-EVRES-01 之預期差異).變異檢查(改動行,抽樣 199 項)殺 177;其餘 22 項為補案 15(重跑皆被殺)、等價 5、走到變異處而懸置 2.打包後之檔重跑 8 個單元檔 542 passing.
 - 打包:外部相依多出 Node 內建之 `util`,已列入 `toolg/gDistRollup.mjs` 之 `globals` 與 `external`(2026-12-29),編譯無警告.
